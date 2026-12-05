@@ -1,0 +1,30 @@
+{
+  "$schema": "https://go.kicad.org/api/schemas/v1",
+  "identifier": "com.github.bagoj.topo",
+  "name": "Topo",
+  "description": "Plan the layout topology of a KiCad board.",
+  "runtime": {
+    "type": "python",
+    "min_version": "3.9"
+  },
+  "actions": [
+    {
+      "identifier": "open-topo",
+      "name": "Topo",
+      "description": "Open the Topo topology planner for this board",
+      "entrypoint": "launch.py",
+      "show-button": true,
+      "scopes": [
+        "pcb"
+      ],
+      "icons-light": [
+        "icon_24.png",
+        "icon_48.png"
+      ],
+      "icons-dark": [
+        "icon_24.png",
+        "icon_48.png"
+      ]
+    }
+  ]
+}

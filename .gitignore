@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.venv/
+.claude/settings.local.json
+dist/
+
+# KiCad's own files beside a project
+*.kicad_prl
+*.lck
+*-backups/
+_autosave-*
