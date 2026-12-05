@@ -52,16 +52,30 @@ def is_open(path: Path) -> bool:
                for name in (path.name, path.with_suffix(".kicad_pro").name))
 
 
+def state_path(source_pcb: Path) -> Path:
+    return topo_folder(source_pcb) / "topo-state.json"
+
+
+def load_model(source_pcb: Path, board_text: str | None = None,
+               netclass_map: Mapping[str, list] | None = None, project: dict | None = None) -> model.Model:
+    """The source board's groups and topo nets, from the live board when board_text and
+    netclass_map are given, else from the saved files."""
+    source_pcb = Path(source_pcb)
+    if project is None:
+        project = netclasses.load_project(source_pcb.with_suffix(".kicad_pro"))
+    text = board_text if board_text is not None else source_pcb.read_text(encoding="utf-8")
+    board = boardmod.parse(text)
+    nets = netclass_map if netclass_map is not None else netclasses.resolve(project, board.nets())
+    return model.build(board, nets, assigned_nets=NetStore.for_board(source_pcb).net_map())
+
+
 def build_topo(source_pcb: Path, board_text: str | None = None,
                netclass_map: Mapping[str, list] | None = None, force: bool = False) -> Result:
     """board_text and netclass_map come from the live board when given; otherwise the saved
     .kicad_pcb and the patterns in its .kicad_pro are used."""
     source_pcb = Path(source_pcb)
     project = netclasses.load_project(source_pcb.with_suffix(".kicad_pro"))
-    text = board_text if board_text is not None else source_pcb.read_text(encoding="utf-8")
-    board = boardmod.parse(text)
-    nets = netclass_map if netclass_map is not None else netclasses.resolve(project, board.nets())
-    topo = model.build(board, nets, assigned_nets=NetStore.for_board(source_pcb).net_map())
+    topo = load_model(source_pcb, board_text, netclass_map, project)
     result = Result(issues=list(topo.issues), model=topo)
     if not topo.ok:
         return result

@@ -61,6 +61,24 @@
         "icon_24.png",
         "icon_48.png"
       ]
+    },
+    {
+      "identifier": "apply-topo",
+      "name": "Topo: Apply topo board",
+      "description": "Move the groups to match the saved topo board and draw its routing on guide layers",
+      "entrypoint": "apply_topo.py",
+      "show-button": true,
+      "scopes": [
+        "pcb"
+      ],
+      "icons-light": [
+        "icon_24.png",
+        "icon_48.png"
+      ],
+      "icons-dark": [
+        "icon_24.png",
+        "icon_48.png"
+      ]
     }
   ]
 }

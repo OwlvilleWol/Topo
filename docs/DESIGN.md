@@ -155,12 +155,29 @@ Board-wide zones (GND planes) are never owned.
 
 ## Guides in the source board
 
-Every track, arc and via on a topo net in the topo board becomes a graphic shape on the source board's
-guide layer for its copper layer (`TopoGuide.F.Cu`, `TopoGuide.In1.Cu`, …), at the topo
-track width. Each Apply replaces the guide layers' content entirely. The guide layers are
-user layers that Topo enables. Since the API can't rename layers, the first run either
-asks the user to name them in Board Setup or writes the names into the file while the board is
-closed. *(Decide this in the spike.)*
+Every track, arc and via in the topo board becomes a graphic on the source board's guide
+layer for its copper layer, at the topo track width (vias as filled circles on each layer
+they span). Since the API can't rename layers, guides go on plain user layers: from User.3
+up, skipping layers that hold anything else or that the user renamed (unless the new name
+starts with `TopoGuide`). The mapping is kept in `topo-state.json`, so it stays put, and
+the report names it; rename the layers in Board Setup once if you like. Topo enables
+missing guide layers (that step alone is outside the undo). Each Apply removes only the guides it
+drew last time (their UUIDs are in the state) and draws them again.
+
+## Apply topo, step by step
+
+1. Read the live source board, the saved topo board and `topo-state.json`.
+2. Per group, compare the topo footprint's pose with the recorded reference pose (moved in
+   the topo board?) and the members' poses with the recorded snapshot (moved in the source?
+   Only when they all moved together; if any member stayed put the group was just rearranged).
+   - Moved only in the topo board: move by `delta(ref, topo)`.
+   - Moved only in the source, or on both sides to different places: kept, and Topo asks
+     whether to move them to match the topo board anyway (then `delta(M·ref, topo)`, with M
+     the source motion). An undone Apply looks like a source move, so this also redoes it.
+3. Items owned by two moving groups stay put (reported). Rectangles turned by angles that
+   aren't multiples of 90° stay put (reported).
+4. One commit: moves, old guides removed, new guides created. One Ctrl+Z undoes it all.
+5. Write the new state: moved groups' reference = their topo pose, snapshot = new poses.
 
 ## Validation (before every operation)
 
@@ -193,12 +210,14 @@ Consequences: *Refresh from source* builds topo footprints as protobuf objects a
 
 0. **Spike in KiCad 10**: partly done, see "Live API results" below. Still open:
    dynamic component classes (Board Setup rules) in `get_as_string()`; separate API
-   sockets for the source and topo editors; naming user layers; Tk dialogs from an action.
+   sockets for the source and topo editors. (User layers can't be renamed: see Guides. Tk dialogs work
+   once Tcl is pointed at KiCad's bundled library.)
 1. **Core**: an S-expression reader/writer (pure Python, no dependencies), a model
    (groups, nets, owned items, rigid transforms), extraction from board text, and
    validation. Unit-tested on fixture boards, with no KiCad needed.
 2. **Build topo board**: write the topo project files from the source board.
-3. **Apply topo**: rigid moves and guides into the live source board, as one commit.
+3. **Apply topo**: done (2026-12-05). Rigid moves and guides into the live source board, as one commit.
+   Checked live on the sandbox: 326 items and 36 guides in 0.22 s; a 90° turn puts pads within 1 nm.
 4. **Refresh from source**: rebuild topo footprint contents (live in the topo board).
    Whole-group move detection. Conflicts.
 5. Later: flips, helpers to create the classes, concave courtyard hulls.
@@ -212,3 +231,5 @@ Consequences: *Refresh from source* builds topo footprints as protobuf objects a
 2. **Obstacles** (parts outside the groups, unowned routing, and non-topo vias and holes inside groups):
    non-blocking graphics on `Topo.Obstacles`, not locked footprints (2026-12-05).
 3. **File names**: `Topo/<name>-topo.kicad_pcb` with its own `.kicad_pro`.
+4. **Guide layers**: unnamed user layers from User.3 up, mapping kept in the state, since the
+   API can't rename layers (2026-12-05).

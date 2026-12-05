@@ -76,6 +76,18 @@ def _native_alert(title: str, text: str, error: bool) -> None:
     subprocess.run(["osascript", "-e", script], check=False, capture_output=True)
 
 
+def ask_yes_no(title: str, text: str) -> bool:
+    """False when there is no Tk (the safe answer)."""
+    print(text)
+    if tk is None:
+        return False
+    root = _root()
+    try:
+        return bool(messagebox.askyesno(title, text, parent=root))
+    finally:
+        root.destroy()
+
+
 def ask_group(title: str, prompt: str, existing: list, current: str = "") -> str | None:
     """A name typed or picked from `existing`; '' to clear; None if cancelled."""
     if tk is None:

@@ -1,6 +1,7 @@
 """What the KiCad actions run: kicad_plugin/launch.py calls launch(root, command).
 
-Commands: build (write the topo board), assign_group (selected footprints -> a topo
+Commands: build (write the topo board), apply (move the source groups to match the saved
+topo board and draw its routing as guides), assign_group (selected footprints -> a topo
 group, through their Topo field), assign_nets (nets of the selected pads, tracks, vias and
 zones -> a topo net group, in Topo/topo-nets.json). Reports are shown in a dialog and
 appended to Topo/topo.log.
@@ -38,6 +39,158 @@ def build(board) -> tuple:
     from .build import build_topo
     result = build_topo(source_path(board), board.get_as_string(), live_netclasses(board))
     return result.ok, result.report()
+
+
+# --- apply topo --------------------------------------------------------------------------
+
+NM = 1_000_000
+
+
+def _vec(point):
+    from kipy.geometry import Vector2
+    return Vector2.from_xy(round(point[0] * NM), round(point[1] * NM))
+
+
+def _moved(vector, pose):
+    return _vec(pose.apply((vector.x / NM, vector.y / NM)))
+
+
+def transform_item(item, pose) -> None:
+    """Move a live item rigidly: rotate by pose.angle about the origin, then translate."""
+    from kipy.board_types import ArcTrack, BoardRectangle, BoardShape, FootprintInstance, Track, Via, Zone
+    from kipy.geometry import Angle, PolygonWithHoles, Vector2
+
+    angle, origin, shift = Angle.from_degrees(pose.angle), Vector2.from_xy(0, 0), _vec((pose.x, pose.y))
+    if isinstance(item, FootprintInstance):
+        item.position = _moved(item.position, pose)       # children follow
+        if pose.angle % 360:
+            item.orientation = item.orientation + angle  # children turn about the new position
+    elif isinstance(item, ArcTrack):
+        item.start, item.mid, item.end = (_moved(v, pose) for v in (item.start, item.mid, item.end))
+    elif isinstance(item, Track):
+        item.start, item.end = _moved(item.start, pose), _moved(item.end, pose)
+    elif isinstance(item, Via):
+        item.position = _moved(item.position, pose)
+    elif isinstance(item, Zone):
+        polygons = [PolygonWithHoles(proto_ref=p) for p in item.proto.outline.polygons]
+        polygons += [shape for shapes in item.filled_polygons.values() for shape in shapes]
+        for polygon in polygons:
+            if pose.angle % 360:
+                polygon.rotate(angle, origin)
+            polygon.move(shift)
+    elif isinstance(item, BoardShape):
+        if isinstance(item, BoardRectangle) and pose.angle % 90:
+            raise ValueError("a rectangle can only turn by multiples of 90°")
+        if pose.angle % 360:
+            item.rotate(angle, origin)
+        item.move(shift)
+    else:
+        raise TypeError(f"can't move a {type(item).__name__}")
+
+
+def guide_item(guide):
+    from kipy.board_types import BoardArc, BoardCircle, BoardSegment
+    from kipy.util.board_layer import layer_from_canonical_name
+
+    if guide.kind == "segment":
+        item = BoardSegment()
+        item.start, item.end = (_vec(p) for p in guide.points)
+    elif guide.kind == "arc":
+        item = BoardArc()
+        item.start, item.mid, item.end = (_vec(p) for p in guide.points)
+    else:
+        (cx, cy), (radius, _) = guide.points
+        item = BoardCircle()
+        item.center, item.radius_point = _vec((cx, cy)), _vec((cx + radius, cy))
+        item.attributes.fill.filled = True
+    item.layer = layer_from_canonical_name(guide.layer)
+    item.attributes.stroke.width = round(guide.width * NM)
+    return item
+
+
+def _enable_layers(board, names) -> list:
+    """Turn on the user layers the guides need (KiCad can't undo this; it adds layers only)."""
+    from kipy.util.board_layer import is_copper_layer, layer_from_canonical_name
+
+    enabled = board.get_enabled_layers()
+    missing = [layer_from_canonical_name(n) for n in sorted(set(names)) if layer_from_canonical_name(n) not in enabled]
+    if missing:
+        board.set_enabled_layers(board.get_copper_layer_count(),
+                                 [layer for layer in enabled if not is_copper_layer(layer)] + missing)
+    return missing
+
+
+def apply(board) -> tuple:
+    import json
+
+    from . import apply as applymod
+    from . import board as boardmod
+    from . import dialog
+    from .build import load_model, state_path, topo_board_path, is_open
+
+    source = source_path(board)
+    topo_path, state_file = topo_board_path(source), state_path(source)
+    if not topo_path.exists() or not state_file.exists():
+        return False, f"No topo board for {source.name} yet: run Topo: Build topo board first."
+    model = load_model(source, board.get_as_string(), live_netclasses(board))
+    if not model.ok:
+        return False, "\n".join(str(issue) for issue in model.issues)
+    topo = boardmod.parse(topo_path.read_text(encoding="utf-8"))
+    state = applymod.load_state(state_file)
+
+    plan = applymod.plan(model, topo, state)
+    skipped = plan.skipped()
+    if skipped and dialog.ask_yes_no(TITLE, "These groups were moved in this board since the last sync "
+                                            "(or an Apply was undone):\n  " + ", ".join(p.name for p in skipped) +
+                                            "\n\nMove them to match the topo board anyway?"):
+        plan = applymod.plan(model, topo, state, force=True)
+    if not plan.ok:
+        return False, "\n".join(applymod.report(plan))
+
+    wanted = {item.uuid: group.delta for group in plan.moving() for item in group.owned.items()}
+    live = [*board.get_footprints(), *board.get_tracks(), *board.get_vias(), *board.get_zones(), *board.get_shapes()]
+    by_id = {item.id.value: item for item in live}
+    old_guides = [by_id[uuid] for uuid in state.get("guides", []) if uuid in by_id]
+    enabled = _enable_layers(board, plan.guide_layers.values())
+
+    moved, problems = [], []
+    for uuid, pose in wanted.items():
+        item = by_id.get(uuid)
+        if item is None:
+            problems.append(f"{uuid} is not on the live board")
+            continue
+        try:
+            transform_item(item, pose)
+            moved.append(item)
+        except (ValueError, TypeError) as error:
+            problems.append(f"{uuid}: {error}; left in place")
+
+    commit = board.begin_commit()
+    try:
+        if moved:
+            board.update_items(moved)
+        if old_guides:
+            board.remove_items(old_guides)
+        created = board.create_items([guide_item(g) for g in plan.guides]) if plan.guides else []
+    except Exception:
+        board.drop_commit(commit)
+        raise
+    board.push_commit(commit, "Topo: apply topo")
+
+    state_file.write_text(json.dumps(applymod.next_state(state, plan, model, [c.id.value for c in created]),
+                                     indent=2) + "\n", encoding="utf-8")
+    lines = applymod.report(plan)
+    lines += problems
+    lines.append(f"{len(created)} guides drawn: " + ", ".join(f"{copper} on {user}"
+                                                            for copper, user in plan.guide_layers.items()))
+    if enabled:
+        lines.append("Enabled the guide layers in Board Setup (rename them there if you like, e.g. TopoGuide.F.Cu).")
+    if any(group.owned.zones for group in plan.moving()):
+        lines.append("Moved zones keep their old fill until you refill (B).")
+    if is_open(topo_path):
+        lines.append(f"{topo_path.name} is open: this used it as last saved, without unsaved changes.")
+    lines.append("One Ctrl+Z undoes all of it.")
+    return True, "\n".join(lines)
 
 
 # --- assign group ----------------------------------------------------------------------
@@ -162,7 +315,7 @@ def assign_nets(board) -> tuple:
     return True, "\n".join(lines)
 
 
-COMMANDS = {"build": build, "assign_group": assign_group, "assign_nets": assign_nets}
+COMMANDS = {"build": build, "apply": apply, "assign_group": assign_group, "assign_nets": assign_nets}
 
 
 def launch(root: Path, command: str = "build") -> int:
