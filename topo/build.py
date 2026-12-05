@@ -82,8 +82,11 @@ def build_topo(source_pcb: Path, board_text: str | None = None,
 
     target = topo_board_path(source_pcb)
     if target.exists() and not force:
-        result.issues.append(model.Issue(model.ERROR, f"{target} already exists; it holds your topo "
-                                                      "arrangement, so it is not overwritten"))
+        result.issues.insert(0, model.Issue(model.ERROR,
+            f"The topo board already exists ({FOLDER}/{target.name}). Building it again would throw away "
+            "your topo arrangement and routing, so Topo left it alone.\n"
+            "- To move this board's groups to match the topo board: Topo: Apply topo board.\n"
+            f"- To start over: delete {FOLDER}/{target.name} (close it in KiCad first) and build again."))
         return result
     if is_open(target):
         result.issues.append(model.Issue(model.ERROR, f"{target.name} is open in KiCad; close it first"))

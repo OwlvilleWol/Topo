@@ -34,7 +34,7 @@ _point_tcl_at_its_library()
 
 try:
     import tkinter as tk
-    from tkinter import messagebox, ttk
+    from tkinter import ttk
 except ImportError:  # pragma: no cover - depends on the interpreter
     tk = None
 
@@ -50,6 +50,68 @@ def _root():
     return root
 
 
+def _center(window) -> None:
+    """Place the window in the middle of the screen. Tk's stock message boxes sit relative to
+    their (hidden) parent at the top left corner, half off screen on macOS, so Topo draws its own."""
+    window.update_idletasks()
+    width, height = window.winfo_reqwidth(), window.winfo_reqheight()
+    x = max(0, (window.winfo_screenwidth() - width) // 2)
+    y = max(0, (window.winfo_screenheight() - height) // 3)
+    window.geometry(f"+{x}+{y}")
+
+
+def _run(root, focus) -> None:
+    _center(root)
+    root.deiconify()
+    root.lift()
+    root.after(50, lambda: (root.focus_force(), focus.focus_set()))
+    root.mainloop()
+
+
+def _message(root, title: str, text: str, error: bool, buttons) -> str | None:
+    """A centered window with the text (selectable, scrolling when long) and the buttons
+    [(label, value)], the last one the default. Returns the value clicked, None if closed."""
+    result = {"value": None}
+    root.title(title)
+    frame = ttk.Frame(root, padding=14)
+    frame.grid(sticky="nsew")
+    root.columnconfigure(0, weight=1)
+    root.rowconfigure(0, weight=1)
+    lines = text.splitlines() or [""]
+    heading = "Topo hit a problem" if error else "Topo"
+    ttk.Label(frame, text=heading, font=("TkDefaultFont", 13, "bold")).grid(row=0, column=0, columnspan=2, sticky="w")
+    box = tk.Text(frame, wrap="word", width=min(100, max(50, max(len(l) for l in lines))),
+                  height=min(24, max(3, sum(1 + len(l) // 100 for l in lines))),
+                  relief="flat", highlightthickness=0, padx=4, pady=4)
+    box.insert("1.0", text)
+    box.configure(state="disabled")   # read-only, still selectable for copying
+    box.grid(row=1, column=0, sticky="nsew", pady=(8, 0))
+    scroll = ttk.Scrollbar(frame, command=box.yview)
+    box.configure(yscrollcommand=scroll.set)
+    if int(box.cget("height")) >= 24:
+        scroll.grid(row=1, column=1, sticky="ns", pady=(8, 0))
+    frame.columnconfigure(0, weight=1)
+    frame.rowconfigure(1, weight=1)
+    row = ttk.Frame(frame)
+    row.grid(row=2, column=0, columnspan=2, sticky="e", pady=(12, 0))
+
+    def choose(value):
+        result["value"] = value
+        root.destroy()
+
+    last = None
+    for label, value in buttons:
+        last = ttk.Button(row, text=label, command=lambda v=value: choose(v))
+        last.pack(side="left", padx=(6, 0))
+    last.configure(default="active")
+    default = buttons[-1][1]
+    root.bind("<Return>", lambda *_: choose(default))
+    root.bind("<Escape>", lambda *_: choose(buttons[0][1] if len(buttons) > 1 else default))
+    root.protocol("WM_DELETE_WINDOW", lambda: choose(None))
+    _run(root, last)
+    return result["value"]
+
+
 def show(title: str, text: str, error: bool = False) -> None:
     print(text)
     if tk is not None:
@@ -58,12 +120,17 @@ def show(title: str, text: str, error: bool = False) -> None:
         except tk.TclError as problem:
             text = f"{text}\n\n(Topo could not open its own window: {problem})"
         else:
-            try:
-                (messagebox.showerror if error else messagebox.showinfo)(title, text, parent=root)
-            finally:
-                root.destroy()
+            _message(root, title, text, error, [("OK", True)])
             return
     _native_alert(title, text, error)
+
+
+def ask_yes_no(title: str, text: str) -> bool:
+    """False when there is no Tk (the safe answer)."""
+    print(text)
+    if tk is None:
+        return False
+    return _message(_root(), title, text, False, [("No", False), ("Yes", True)]) is True
 
 
 def _native_alert(title: str, text: str, error: bool) -> None:
@@ -74,18 +141,6 @@ def _native_alert(title: str, text: str, error: bool) -> None:
     script = (f"display alert {quote(title)} message {quote(text[:2000])}"
               f"{' as critical' if error else ''}")
     subprocess.run(["osascript", "-e", script], check=False, capture_output=True)
-
-
-def ask_yes_no(title: str, text: str) -> bool:
-    """False when there is no Tk (the safe answer)."""
-    print(text)
-    if tk is None:
-        return False
-    root = _root()
-    try:
-        return bool(messagebox.askyesno(title, text, parent=root))
-    finally:
-        root.destroy()
 
 
 def ask_group(title: str, prompt: str, existing: list, current: str = "") -> str | None:
@@ -118,8 +173,6 @@ def ask_group(title: str, prompt: str, existing: list, current: str = "") -> str
     root.bind("<Return>", ok)
     root.bind("<Escape>", cancel)
     root.protocol("WM_DELETE_WINDOW", cancel)
-    root.deiconify()
-    root.lift()
-    root.after(50, lambda: (root.focus_force(), box.focus_set(), box.select_range(0, "end")))
-    root.mainloop()
+    box.select_range(0, "end")
+    _run(root, box)
     return result["value"]
