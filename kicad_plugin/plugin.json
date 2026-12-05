@@ -18,12 +18,12 @@
         "pcb"
       ],
       "icons-light": [
-        "icon_24.png",
-        "icon_48.png"
+        "icons/assign_group_24.png",
+        "icons/assign_group_48.png"
       ],
       "icons-dark": [
-        "icon_24.png",
-        "icon_48.png"
+        "icons/assign_group_24.png",
+        "icons/assign_group_48.png"
       ]
     },
     {
@@ -36,48 +36,48 @@
         "pcb"
       ],
       "icons-light": [
-        "icon_24.png",
-        "icon_48.png"
+        "icons/assign_nets_24.png",
+        "icons/assign_nets_48.png"
       ],
       "icons-dark": [
-        "icon_24.png",
-        "icon_48.png"
+        "icons/assign_nets_24.png",
+        "icons/assign_nets_48.png"
       ]
     },
     {
-      "identifier": "build-topo",
-      "name": "Topo: Build topo board",
-      "description": "Write the topo board for this board",
-      "entrypoint": "build_topo.py",
+      "identifier": "export-topo",
+      "name": "Topo: Export to topo board",
+      "description": "Write the topo board for this board, or update it (keeps the topo placement and routing)",
+      "entrypoint": "export_topo.py",
       "show-button": true,
       "scopes": [
         "pcb"
       ],
       "icons-light": [
-        "icon_24.png",
-        "icon_48.png"
+        "icons/export_24.png",
+        "icons/export_48.png"
       ],
       "icons-dark": [
-        "icon_24.png",
-        "icon_48.png"
+        "icons/export_24.png",
+        "icons/export_48.png"
       ]
     },
     {
-      "identifier": "apply-topo",
-      "name": "Topo: Apply topo board",
-      "description": "Move the groups to match the saved topo board and draw its routing on guide layers",
-      "entrypoint": "apply_topo.py",
+      "identifier": "import-topo",
+      "name": "Topo: Import from topo board",
+      "description": "Move the groups to match the saved topo board, copy its outline and draw its routing as guides",
+      "entrypoint": "import_topo.py",
       "show-button": true,
       "scopes": [
         "pcb"
       ],
       "icons-light": [
-        "icon_24.png",
-        "icon_48.png"
+        "icons/import_24.png",
+        "icons/import_48.png"
       ],
       "icons-dark": [
-        "icon_24.png",
-        "icon_48.png"
+        "icons/import_24.png",
+        "icons/import_48.png"
       ]
     }
   ]

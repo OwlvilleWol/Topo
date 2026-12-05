@@ -1,6 +1,6 @@
 """Command line, working on saved files (no running KiCad needed).
 
-    python -m topo build path/to/board.kicad_pcb [--force]
+    python -m topo export path/to/board.kicad_pcb [--update | --force]
     python -m topo check path/to/board.kicad_pcb
 """
 from __future__ import annotations
@@ -34,14 +34,16 @@ def check(source: Path) -> int:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="topo", description="Layout topology planning for KiCad")
     commands = parser.add_subparsers(dest="command", required=True)
-    build = commands.add_parser("build", help="write the topo board next to the source board")
-    build.add_argument("source", type=Path)
-    build.add_argument("--force", action="store_true", help="overwrite an existing topo board")
+    export = commands.add_parser("export", aliases=["build"], help="write the topo board next to the source board")
+    export.add_argument("source", type=Path)
+    mode = export.add_mutually_exclusive_group()
+    mode.add_argument("--update", action="store_true", help="update an existing topo board, keeping its placement and routing")
+    mode.add_argument("--force", action="store_true", help="overwrite an existing topo board")
     inspect = commands.add_parser("check", help="list the topo groups and nets, and any problems")
     inspect.add_argument("source", type=Path)
     args = parser.parse_args(argv)
     if args.command == "check":
         return check(args.source)
-    result = build_topo(args.source, force=args.force)
+    result = build_topo(args.source, force=args.force, update=args.update)
     print(result.report())
     return 0 if result.ok else 1

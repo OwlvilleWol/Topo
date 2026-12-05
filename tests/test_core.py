@@ -157,4 +157,4 @@ def test_single_group_net_is_a_warning(board):
 
 
 def test_outline_includes_footprint_edge_cuts(board):
-    assert len(model.outline(board)) == 1
+    assert len(model.outline(board)) == 2      # the board rectangle and J1's cut-out line

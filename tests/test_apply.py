@@ -122,3 +122,49 @@ def test_next_state_records_the_new_reference():
         fp.pose = Pose(x, y, (fp.pose.angle + group.delta.angle) % 360)
     again = apply.plan(topo_model, topo, after)
     assert not again.moving() and not again.skipped()
+
+
+def _edge(uuid, a, b):
+    return boardmod.Shape("line", "Edge.Cuts", [a, b], uuid=uuid)
+
+
+def test_untouched_outline_stays():
+    topo_model, topo, state = _setup()
+    plan = apply.plan(topo_model, topo, state)
+    assert plan.outline.status == "unchanged" and not plan.replace_outline
+
+
+def test_outline_edited_in_the_topo_board_goes_back():
+    topo_model, topo, state = _setup()
+    edges = [s for s in topo.shapes if s.layer == "Edge.Cuts"]
+    edges[0].points = [(p[0] + 5, p[1]) for p in edges[0].points]
+    plan = apply.plan(topo_model, topo, state)
+    assert plan.replace_outline and plan.outline.status == "changed in the topo board"
+    after = apply.next_state(state, plan, topo_model, [])
+    assert after["outline"]["source"] == after["outline"]["topo"]
+
+
+def test_outline_edited_on_both_sides_is_kept_unless_forced():
+    topo_model, topo, state = _setup()
+    topo.shapes.append(_edge("t", (0, 0), (1, 0)))
+    topo_model.board.shapes.append(_edge("s", (0, 0), (0, 1)))
+    plan = apply.plan(topo_model, topo, state)
+    assert plan.outline_kept() and not plan.replace_outline
+    assert apply.plan(topo_model, topo, state, force=True).replace_outline
+
+
+def test_outline_edited_only_in_the_source_is_kept():
+    topo_model, topo, state = _setup()
+    topo_model.board.shapes.append(_edge("s", (0, 0), (0, 1)))
+    plan = apply.plan(topo_model, topo, state)
+    assert plan.outline.status == "changed in the source" and not plan.replace_outline
+
+
+def test_footprint_outlines_are_not_sent_back():
+    from topo import outline
+    topo_model, topo, state = _setup()
+    mirrored = set(state["outline"]["mirrored"])
+    edges = outline.board_edges(topo, mirrored)
+    assert all(s.uuid not in mirrored for s in edges)
+    # an older state file without the record still recognizes them by geometry
+    assert outline.mirrored_by_geometry(topo, topo_model.board) == mirrored

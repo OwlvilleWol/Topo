@@ -55,12 +55,13 @@ What it does not give us:
 > Each side edits **its own live board through the API** and reads the **other side's
 > saved file**.
 
-- Run from the source board: *Build topo board* (writes the files), and *Apply topo*
-  (reads the saved topo board, moves the source items, writes the guides).
-- Run from the topo board: *Refresh from source* (reads the saved source board and
-  rebuilds the topo footprints' contents in place).
+- *Export to topo board* (run from the source board): writes the topo board, or, when it
+  exists and the user agrees, updates it from the live source board. The update rewrites
+  the topo board's file, so the topo board must be saved and closed (see "Export as an update").
+- *Import from topo board* (run from the source board): reads the saved topo board, moves
+  the source items, copies its outline and writes the guides, as one commit.
 
-So the only requirement is that the user saves the other board first. Topo can check its
+So the only requirement is that the user saves the topo board first (and closes it to export). Topo can check its
 `.lck` file and modification time and warn about this. It can never touch a board with unsaved changes.
 
 ## Shared coordinate frame
@@ -179,6 +180,30 @@ drew last time (their UUIDs are in the state) and draws them again.
 4. One commit: moves, old guides removed, new guides created. One Ctrl+Z undoes it all.
 5. Write the new state: moved groups' reference = their topo pose, snapshot = new poses.
 
+## The outline
+
+The topo board's Edge.Cuts holds copies of the source's own outline, and the outlines drawn
+inside source footprints (cut-outs) mirrored as board graphics. The state keeps the UUIDs
+of the mirrored ones and a geometry signature of each side's own outline at the last sync.
+- Import: changed only in the topo board → the source's board-level Edge.Cuts graphics are
+  replaced by the topo board's. Changed on both sides → kept unless the user confirms.
+  Changed only in the source → kept. Mirrored cut-outs are never sent back.
+- Export update: changed in the topo board (or on both sides) → the topo board's is kept;
+  otherwise it is copied from the source again.
+
+## Export as an update
+
+When the topo board exists, Export asks, then rebuilds from the live source board:
+- Rebuilt: each topo footprint's contents (in the group's frame from the state), the
+  obstacles around the groups, the layers, the mirrored cut-outs, the topo net classes
+  (the rest of the topo `.kicad_pro` is kept).
+- Kept: each topo footprint's placement, all tracks, vias and zones, any other graphics,
+  text and footprints added in the topo board, its board setup, its outline if edited there.
+- A group moved as a whole in the source: its frame moves along (ref' = M·ref), and the topo
+  footprint follows unless it was moved in the topo board too (then it stays, reported).
+- New groups appear where they are; removed groups are dropped.
+- The replaced files are copied to `Topo/backups/<time>/` (the last ten are kept).
+
 ## Validation (before every operation)
 
 - A footprint in two `Topo_*` component classes, or a net in two `Topo_*` net classes.
@@ -202,8 +227,9 @@ Tested from a terminal against `Topo-sandbox/ECalTopoSandbox` (reverted afterwar
 | `ParseAndCreateItemsFromString`, even with KiCad's own selection text | **creates nothing** (empty response) |
 | User layer names | `User.1`… named by default; no rename API |
 
-Consequences: *Refresh from source* builds topo footprints as protobuf objects and uses
-`create_items` / `remove_items`, not text. `kicad-cli` leaves stale `~*.lck` files, so the
+Consequences: a live refresh inside an open topo board would have to build topo footprints
+as protobuf objects with `create_items` / `remove_items`, not text. Export updates the
+closed file instead (below). `kicad-cli` leaves stale `~*.lck` files, so the
 "is it open?" check can't rely on a lock file alone.
 
 ## Roadmap
@@ -215,11 +241,13 @@ Consequences: *Refresh from source* builds topo footprints as protobuf objects a
 1. **Core**: an S-expression reader/writer (pure Python, no dependencies), a model
    (groups, nets, owned items, rigid transforms), extraction from board text, and
    validation. Unit-tested on fixture boards, with no KiCad needed.
-2. **Build topo board**: write the topo project files from the source board.
-3. **Apply topo**: done (2026-12-05). Rigid moves and guides into the live source board, as one commit.
-   Checked live on the sandbox: 326 items and 36 guides in 0.22 s; a 90° turn puts pads within 1 nm.
-4. **Refresh from source**: rebuild topo footprint contents (live in the topo board).
-   Whole-group move detection. Conflicts.
+2. **Export to topo board**: write the topo project files from the source board.
+3. **Import from topo board**: done (2026-12-05). Rigid moves, the outline and guides into the
+   live source board, as one commit. Checked live on the sandbox: 326 items and 36 guides
+   in 0.22 s; a 90° turn puts pads within 1 nm.
+4. **Export as an update**: done (2026-12-05), on the closed topo board's file, with backups.
+   Whole-group move detection and conflicts as below. A live refresh inside an open topo
+   board is still possible later.
 5. Later: flips, helpers to create the classes, concave courtyard hulls.
 
 ## Decisions
@@ -233,3 +261,5 @@ Consequences: *Refresh from source* builds topo footprints as protobuf objects a
 3. **File names**: `Topo/<name>-topo.kicad_pcb` with its own `.kicad_pro`.
 4. **Guide layers**: unnamed user layers from User.3 up, mapping kept in the state, since the
    API can't rename layers (2026-12-05).
+5. **Command names**: Export to / Import from topo board (were Build / Apply), each action
+   with its own icon drawn by `tools/make_icons.py` (2026-12-05).

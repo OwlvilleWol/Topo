@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import board as boardmod
+from . import outline as outlinemod
 from .geometry import Pose, delta, rotate
 from .model import ERROR, WARNING, Issue, Model, Owned, owned
 
@@ -63,6 +64,8 @@ class Plan:
     guide_layers: dict           # copper layer -> user layer
     issues: list
     shared: list = field(default_factory=list)   # items owned by several moving groups: left alone
+    outline: outlinemod.Change = field(default_factory=lambda: outlinemod.Change(outlinemod.UNCHANGED))
+    replace_outline: bool = False                # send the topo board's outline to the source
 
     @property
     def ok(self) -> bool:
@@ -73,6 +76,10 @@ class Plan:
 
     def skipped(self) -> list:
         return [plan for plan in self.groups.values() if plan.status in (SOURCE_MOVED, CONFLICT)]
+
+    def outline_kept(self) -> bool:
+        """The outline was changed on both sides and is kept (unless forced)."""
+        return self.outline.status == outlinemod.CONFLICT and not self.replace_outline
 
 
 def _same(a: Pose, b: Pose) -> bool:
@@ -180,7 +187,9 @@ def plan(model: Model, topo: boardmod.Board, state: dict, force: bool = False) -
         issues.append(Issue(ERROR, f"not enough free user layers for the guides (User.{FIRST_GUIDE_LAYER} "
                                    f"to User.{LAST_USER_LAYER}, one per copper layer)"))
         layers = {}
-    return Plan(groups, guides(topo, layers), layers, issues, shared)
+    change = outlinemod.compare(model.board, topo, state.get("outline"))
+    replace = change.status == outlinemod.TOPO or (change.status == outlinemod.CONFLICT and force)
+    return Plan(groups, guides(topo, layers), layers, issues, shared, change, replace)
 
 
 def _drop_shared(groups: dict) -> list:
@@ -269,6 +278,11 @@ def next_state(state: dict, plan_: Plan, model: Model, guide_ids: list) -> dict:
                                   "pose": [*d.apply((fp.pose.x, fp.pose.y)), (fp.pose.angle + d.angle) % 360],
                                   "layer": fp.layer}
                         for fp in group.footprints}}
+    change = plan_.outline
+    if plan_.replace_outline:
+        result["outline"] = outlinemod.record(change.topo_shapes, change.topo_shapes, change.mirrored)
+    elif "outline" not in result:
+        result["outline"] = outlinemod.record(change.source_shapes, change.topo_shapes, change.mirrored)
     result["guide_layers"] = plan_.guide_layers
     result["guides"] = guide_ids
     return result
@@ -297,6 +311,14 @@ def report(plan_: Plan, cut_counts: bool = True) -> list:
         if group_plan.message and group_plan.status != SKIPPED:
             text += f" ({group_plan.message})"
         lines.append(text)
+    change = plan_.outline
+    if plan_.replace_outline:
+        lines.append(f"Board outline: replaced by the topo board's ({len(change.source_shapes)} graphics "
+                     f"removed, {len(change.topo_shapes)} drawn)")
+    elif change.status == outlinemod.SOURCE:
+        lines.append("Board outline: changed here since the last sync; kept")
+    elif change.status == outlinemod.CONFLICT:
+        lines.append("Board outline: changed both here and in the topo board since the last sync; kept")
     if plan_.shared:
         lines.append(f"{len(plan_.shared)} items are inside more than one moving group and were left in place")
     return lines

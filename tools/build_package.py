@@ -21,13 +21,14 @@ AUTHOR = "bagoj"
 HOMEPAGE = "https://github.com/bagoj/Topo"
 LICENSE = "MIT"  # a PCM schema license id; keep it in step with the LICENSE file
 TIMESTAMP = (2026, 1, 1, 0, 0, 0)  # fixed: the same sources give the same zip
-ACTION_FILES = ("plugin.json", "requirements.txt", "icon_24.png", "icon_48.png")
+ACTION_FILES = ("plugin.json", "requirements.txt")
 
 
 def action_files() -> list:
-    """The manifest, icons and every entry script in kicad_plugin/."""
+    """The manifest, every entry script in kicad_plugin/ and the action icons (icons/)."""
     scripts = sorted(path.name for path in (ROOT / "kicad_plugin").glob("*.py"))
-    return list(ACTION_FILES) + scripts
+    icons = sorted(f"icons/{path.name}" for path in (ROOT / "kicad_plugin" / "icons").glob("*.png"))
+    return list(ACTION_FILES) + scripts + icons
 
 
 def version() -> str:

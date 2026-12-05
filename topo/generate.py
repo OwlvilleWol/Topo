@@ -125,25 +125,30 @@ def reference_pose(group: Group) -> Pose:
 _DROPPED_PAD_FIELDS = ("at", "net", "uuid", "pinfunction", "pintype", "tstamp")
 
 
-def topo_pad(pad, topo: str, local: Pose, ids: Ids, group: str) -> list:
+def topo_pad(pad, topo: str, local: Pose, ids: Ids, group: str, turn: float = 0.0) -> list:
     """The source pad, unchanged in shape and layers, moved into the topo footprint's frame.
     Its number is the topo net's name: with duplicate pad numbers as jumpers, KiCad treats
     all of a topo net's pads in one footprint as connected, so routing to any one will do."""
     x, y = local.apply(pad.center)
-    angle = pad.angle - local.inverse().angle
+    angle = (pad.angle - local.inverse().angle + turn) % 360
     at = _n("at", _r(x), _r(y), *([_r(angle)] if angle % 360 else []))
     kept = [item for item in pad.node[4:] if sexpr.tag(item) not in _DROPPED_PAD_FIELDS]
     return _n("pad", topo, *pad.node[2:4], at, *kept, _n("net", topo), _n("uuid", ids(group, "pad", topo)))
 
 
-def topo_footprint(model: Model, group: Group, ids: Ids) -> list:
-    pose = reference_pose(group)
+def topo_footprint(model: Model, group: Group, ids: Ids, ref: Pose | None = None,
+                   at: Pose | None = None) -> list:
+    """ref: the group's frame in the source (its contents are drawn relative to it);
+    at: where the footprint sits in the topo board. Both default to reference_pose(group)."""
+    pose = ref or reference_pose(group)
+    at = at or pose
     local = pose.inverse()             # board -> footprint frame
+    turn = at.angle                    # pad and text angles in the file are absolute
     name = group.name
     owned_items = owned(model, group)
     count = len(group.footprints)
     node = _n("footprint", name, _n("layer", "F.Cu"), _n("uuid", ids(name, "footprint")),
-              _n("at", pose.x, pose.y, 0))
+              _n("at", _r(at.x), _r(at.y), *([_r(at.angle)] if at.angle % 360 else [])))
     x1, y1, x2, y2 = bbox(local.apply_all(group.hull))
     node.append(_property("Reference", name, (0, y1 - 1.0), "F.SilkS", ids, (name, "ref"), hidden=False))
     node.append(_property("Value", f"{count} part{'s' if count != 1 else ''}", (0, y2 + 1.0), "F.Fab",
@@ -191,7 +196,7 @@ def topo_footprint(model: Model, group: Group, ids: Ids) -> list:
 
     for topo, pads in sorted(model.topo_pads(group).items()):
         for pad in pads:
-            node.append(topo_pad(pad, topo, local, ids, name))
+            node.append(topo_pad(pad, topo, local, ids, name, turn))
     node.append(_n("embedded_fonts", Sym("no")))
     return node
 
@@ -204,17 +209,24 @@ def _track_points(track) -> list:
 
 # --- board-level content ---------------------------------------------------------------
 
-def _outline_nodes(board: Board, ids: Ids) -> list:
-    nodes = []
+def _outline_nodes(board: Board, ids: Ids, footprints_only: bool = False) -> tuple:
+    """(board-level outline copies, outlines drawn inside footprints as board graphics).
+    The second kind only mirrors the footprints; Apply never sends it back."""
+    copies, derived = [], []
     for shape in outline(board):
         if shape.node is not None and sexpr.tag(shape.node).startswith("gr_"):
-            copy = [item for item in shape.node if sexpr.tag(item) not in ("uuid", "net")]
-            copy.append(_n("uuid", ids("outline")))
-            nodes.append(copy)
+            if not footprints_only:
+                copy = [item for item in shape.node if sexpr.tag(item) not in ("uuid", "net")]
+                copy.append(_n("uuid", ids("outline")))
+                copies.append(copy)
         else:  # drawn inside a footprint: points are already in board coordinates
-            nodes.extend(_polyline("gr", shape.points, "Edge.Cuts", ids, ("outline",),
-                                   max(shape.width, LINE), shape.closed))
-    return nodes
+            derived.extend(_polyline("gr", shape.points, "Edge.Cuts", ids, ("outline", "footprint"),
+                                     max(shape.width, LINE), shape.closed))
+    return copies, derived
+
+
+def node_uuid(node) -> str:
+    return str(sexpr.value(node, "uuid", ""))
 
 
 def _obstacle_nodes(model: Model, owned_by: dict, ids: Ids) -> list:
@@ -249,9 +261,20 @@ def _layers(board: Board) -> list:
     return _n("layers", *entries)
 
 
-def board_text(model: Model, ids: Ids) -> str:
+HEADER_TAGS = ("version", "generator", "generator_version", "general", "paper", "layers", "setup",
+               "embedded_fonts", "net")
+
+
+def board_text(model: Model, ids: Ids, placements: dict | None = None, outline_nodes: list | None = None,
+               keep: list = (), setup=None, info: dict | None = None) -> str:
+    """placements: group name -> (ref, at) (default: each group's own reference pose).
+    outline_nodes: the board-level outline to write instead of copying the source's.
+    keep: other nodes carried over (an update keeps the topo routing this way).
+    info, when given, receives "mirrored": the UUIDs of the outline graphics mirrored
+    from footprints."""
     board = model.board
-    setup = sexpr.child(board.node, "setup")
+    placements = placements or {}
+    setup = setup if setup is not None else sexpr.child(board.node, "setup")
     root = _n("kicad_pcb", _n("version", FORMAT_VERSION), _n("generator", "topo"),
               _n("generator_version", "0.1"),
               _n("general", _n("thickness", sexpr.num(sexpr.value(sexpr.child(board.node, "general") or [], "thickness"), 1.6)),
@@ -260,9 +283,15 @@ def board_text(model: Model, ids: Ids) -> str:
     if setup is not None:
         root.append(setup)
     owned_by = {name: owned(model, group) for name, group in sorted(model.groups.items())}
+    root.extend(node for node in keep if sexpr.tag(node) == "title_block")
     for name in sorted(model.groups):
-        root.append(topo_footprint(model, model.groups[name], ids))
-    root.extend(_outline_nodes(board, ids))
+        root.append(topo_footprint(model, model.groups[name], ids, *placements.get(name, (None, None))))
+    copies, derived = _outline_nodes(board, ids, footprints_only=outline_nodes is not None)
+    root.extend(copies if outline_nodes is None else outline_nodes)
+    root.extend(derived)
+    if info is not None:
+        info["mirrored"] = [node_uuid(node) for node in derived]
+    root.extend(node for node in keep if sexpr.tag(node) != "title_block")
     root.extend(_obstacle_nodes(model, owned_by, ids))
     root.append(_n("embedded_fonts", Sym("no")))
     return sexpr.dumps(root) + "\n"
@@ -301,22 +330,32 @@ def project(model: Model, source_project: dict, filename: str) -> dict:
     return result
 
 
-def state(model: Model, source_name: str) -> dict:
+def state(model: Model, source_name: str, mirrored=(), refs: dict | None = None,
+          topo_outline: list | None = None) -> dict:
+    """refs: group name -> its reference pose (default: reference_pose(group)).
+    topo_outline: the topo board's own outline shapes, when not a copy of the source's."""
+    from . import outline as outlinemod
+    refs = refs or {}
+    source_edges = outlinemod.board_edges(model.board)
     groups = {}
     for name, group in sorted(model.groups.items()):
-        pose = reference_pose(group)
+        pose = refs.get(name) or reference_pose(group)
         groups[name] = {"reference_pose": [pose.x, pose.y, pose.angle],
                         "members": {fp.uuid: {"reference": fp.reference,
                                               "pose": [fp.pose.x, fp.pose.y, fp.pose.angle],
                                               "layer": fp.layer}
                                     for fp in group.footprints}}
-    return {"version": STATE_VERSION, "source": source_name, "groups": groups}
+    return {"version": STATE_VERSION, "source": source_name, "groups": groups,
+            "outline": outlinemod.record(source_edges, source_edges if topo_outline is None else topo_outline,
+                                         mirrored)}
 
 
 def generate(model: Model, source_project: dict, source_name: str) -> dict:
     """{relative path: text} for the topo folder."""
     stem = f"{source_name}-topo"
     ids = Ids(source_name)
-    return {f"{stem}.kicad_pcb": board_text(model, ids),
+    info: dict = {}
+    text = board_text(model, ids, info=info)
+    return {f"{stem}.kicad_pcb": text,
             f"{stem}.kicad_pro": json.dumps(project(model, source_project, f"{stem}.kicad_pro"), indent=2) + "\n",
-            "topo-state.json": json.dumps(state(model, source_name), indent=2) + "\n"}
+            "topo-state.json": json.dumps(state(model, source_name, info["mirrored"]), indent=2) + "\n"}

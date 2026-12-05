@@ -1,7 +1,7 @@
 """What the KiCad actions run: kicad_plugin/launch.py calls launch(root, command).
 
-Commands: build (write the topo board), apply (move the source groups to match the saved
-topo board and draw its routing as guides), assign_group (selected footprints -> a topo
+Commands: export (write or update the topo board), import (move the source groups to match
+the saved topo board, copy its outline and draw its routing as guides), assign_group (selected footprints -> a topo
 group, through their Topo field), assign_nets (nets of the selected pads, tracks, vias and
 zones -> a topo net group, in Topo/topo-nets.json). Full reports are appended to
 Topo/topo.log.
@@ -37,15 +37,29 @@ def _log(source: Path, command: str, text: str) -> None:
         log.write(f"--- {datetime.datetime.now():%Y-%m-%d %H:%M:%S} {command}\n{text}\n")
 
 
-# --- build -----------------------------------------------------------------------------
+# --- export -----------------------------------------------------------------------------
 
-def build(board) -> tuple:
-    from .build import build_topo
-    result = build_topo(source_path(board), board.get_as_string(), live_netclasses(board))
+def export_topo(board) -> tuple:
+    """Write the topo board, or, when it exists and the user agrees, update it."""
+    from . import dialog
+    from .build import build_topo, topo_board_path
+
+    source = source_path(board)
+    target = topo_board_path(source)
+    update = target.exists()
+    if update and not dialog.ask_yes_no(TITLE, (
+            f"The topo board already exists ({target.parent.name}/{target.name}).\n\n"
+            "Update it from this board?\n"
+            "- Kept: the topo footprints' placement, all topo routing, and anything else added there.\n"
+            "- Rebuilt: what is inside each group, the obstacles, the footprint cut-outs and the topo net classes.\n"
+            "- The current files are backed up in Topo/backups first.\n\n"
+            "The topo board must be saved and closed.")):
+        return True, ""
+    result = build_topo(source, board.get_as_string(), live_netclasses(board), update=update)
     if not result.ok:
         return False, result.report()
     pcb = next(path for path in result.written if path.suffix == ".kicad_pcb")
-    summary = (f"Topo board written: {pcb.parent.name}/{pcb.name} "
+    summary = (f"Topo board {'updated' if result.updated else 'written'}: {pcb.parent.name}/{pcb.name} "
                f"({len(result.model.groups)} groups, {len(result.model.nets)} nets)")
     warnings = sum(issue.level != "error" for issue in result.issues)
     if warnings:
@@ -53,7 +67,7 @@ def build(board) -> tuple:
     return True, result.report(), summary, bool(warnings)
 
 
-# --- apply topo --------------------------------------------------------------------------
+# --- import --------------------------------------------------------------------------
 
 NM = 1_000_000
 
@@ -120,6 +134,48 @@ def guide_item(guide):
     return item
 
 
+def edge_item(node):
+    """A board-level graphic from its file node (gr_line, gr_arc, gr_circle, gr_rect,
+    gr_poly, gr_curve), for copying the topo board's outline into the source."""
+    from kipy.board_types import BoardArc, BoardBezier, BoardCircle, BoardPolygon, BoardRectangle, BoardSegment
+    from kipy.geometry import PolygonWithHoles, PolyLineNode
+    from kipy.util.board_layer import layer_from_canonical_name
+
+    from . import sexpr
+
+    kind = sexpr.tag(node)[3:]
+    at = lambda name: _vec(sexpr.xy(sexpr.child(node, name)))
+    if kind == "line":
+        item = BoardSegment()
+        item.start, item.end = at("start"), at("end")
+    elif kind == "arc":
+        item = BoardArc()
+        item.start, item.mid, item.end = at("start"), at("mid"), at("end")
+    elif kind == "circle":
+        item = BoardCircle()
+        item.center, item.radius_point = at("center"), at("end")
+    elif kind == "rect":
+        item = BoardRectangle()
+        item.top_left, item.bottom_right = at("start"), at("end")
+    elif kind == "poly":
+        item = BoardPolygon()
+        polygon = PolygonWithHoles()
+        for point in sexpr.points(node):
+            polygon.outline.append(PolyLineNode.from_point(_vec(point)))
+        polygon.outline.closed = True
+        item.polygons.append(polygon)
+    elif kind == "curve":
+        item = BoardBezier()
+        item.start, item.control1, item.control2, item.end = (_vec(p) for p in sexpr.points(node))
+    else:
+        raise ValueError(f"can't copy a gr_{kind}")
+    stroke = sexpr.child(node, "stroke")
+    width = sexpr.num(sexpr.value(stroke, "width")) if stroke is not None else sexpr.num(sexpr.value(node, "width"))
+    item.layer = layer_from_canonical_name(str(sexpr.value(node, "layer", "Edge.Cuts")))
+    item.attributes.stroke.width = round((width or 0.05) * NM)
+    return item
+
+
 def _enable_layers(board, names) -> list:
     """Turn on the user layers the guides need (KiCad can't undo this; it adds layers only)."""
     from kipy.util.board_layer import is_copper_layer, layer_from_canonical_name
@@ -132,7 +188,7 @@ def _enable_layers(board, names) -> list:
     return missing
 
 
-def apply(board) -> tuple:
+def import_topo(board) -> tuple:
     import json
 
     from . import apply as applymod
@@ -143,7 +199,7 @@ def apply(board) -> tuple:
     source = source_path(board)
     topo_path, state_file = topo_board_path(source), state_path(source)
     if not topo_path.exists() or not state_file.exists():
-        return False, f"No topo board for {source.name} yet: run Topo: Build topo board first."
+        return False, f"No topo board for {source.name} yet: run Topo: Export to topo board first."
     model = load_model(source, board.get_as_string(), live_netclasses(board))
     if not model.ok:
         return False, "\n".join(str(issue) for issue in model.issues)
@@ -152,9 +208,13 @@ def apply(board) -> tuple:
 
     plan = applymod.plan(model, topo, state)
     skipped = plan.skipped()
-    if skipped and dialog.ask_yes_no(TITLE, "These groups were moved in this board since the last sync "
-                                            "(or an Apply was undone):\n  " + ", ".join(p.name for p in skipped) +
-                                            "\n\nMove them to match the topo board anyway?"):
+    question = []
+    if skipped:
+        question.append("These groups were moved in this board since the last sync (or an Apply was undone):\n  "
+                        + ", ".join(p.name for p in skipped))
+    if plan.outline_kept():
+        question.append("The board outline was changed both here and in the topo board since the last sync.")
+    if question and dialog.ask_yes_no(TITLE, "\n\n".join(question) + "\n\nMake this board match the topo board anyway?"):
         plan = applymod.plan(model, topo, state, force=True)
     if not plan.ok:
         return False, "\n".join(applymod.report(plan))
@@ -163,6 +223,14 @@ def apply(board) -> tuple:
     live = [*board.get_footprints(), *board.get_tracks(), *board.get_vias(), *board.get_zones(), *board.get_shapes()]
     by_id = {item.id.value: item for item in live}
     old_guides = [by_id[uuid] for uuid in state.get("guides", []) if uuid in by_id]
+    old_outline = [by_id[s.uuid] for s in plan.outline.source_shapes if s.uuid in by_id] if plan.replace_outline else []
+    new_outline = []
+    if plan.replace_outline:
+        for shape in plan.outline.topo_shapes:
+            try:
+                new_outline.append(edge_item(shape.node))
+            except (ValueError, TypeError) as error:  # before anything changed
+                raise RuntimeError(f"The topo board's outline can't be copied ({shape.uuid}): {error}") from error
     enabled = _enable_layers(board, plan.guide_layers.values())
 
     moved, problems = [], []
@@ -181,13 +249,15 @@ def apply(board) -> tuple:
     try:
         if moved:
             board.update_items(moved)
-        if old_guides:
-            board.remove_items(old_guides)
+        if old_guides or old_outline:
+            board.remove_items(old_guides + old_outline)
+        if new_outline:
+            board.create_items(new_outline)
         created = board.create_items([guide_item(g) for g in plan.guides]) if plan.guides else []
     except Exception:
         board.drop_commit(commit)
         raise
-    board.push_commit(commit, "Topo: apply topo")
+    board.push_commit(commit, "Topo: import topo board")
 
     state_file.write_text(json.dumps(applymod.next_state(state, plan, model, [c.id.value for c in created]),
                                      indent=2) + "\n", encoding="utf-8")
@@ -203,15 +273,18 @@ def apply(board) -> tuple:
         lines.append(f"{topo_path.name} is open: this used it as last saved, without unsaved changes.")
     lines.append("One Ctrl+Z undoes all of it.")
     count = len(plan.moving())
-    summary = (f"Topo applied: {count} group{'s' if count != 1 else ''} moved, {len(created)} guides drawn"
-               if count else f"Topo applied: no group moved, {len(created)} guides drawn")
+    summary = (f"Topo imported: {count} group{'s' if count != 1 else ''} moved, {len(created)} guides drawn"
+               if count else f"Topo imported: no group moved, {len(created)} guides drawn")
     cut = sum(len(group.owned.cut) for group in plan.moving())
-    extra = [f"{len(plan.skipped())} kept" if plan.skipped() else "", f"{cut} crossing items disconnected" if cut else "",
+    if plan.replace_outline:
+        summary += ", outline updated"
+    extra = [f"{len(plan.skipped())} kept" if plan.skipped() else "",
+             "outline kept" if plan.outline_kept() else "", f"{cut} crossing items disconnected" if cut else "",
              f"{len(problems)} problems" if problems else ""]
     extra = [text for text in extra if text]
     if extra:
         summary += " (" + ", ".join(extra) + ")"
-    notable = bool(extra or plan.issues or plan.shared or enabled
+    notable = bool(extra or plan.issues or plan.replace_outline or plan.shared or enabled
                    or any(g.status == applymod.SKIPPED for g in plan.groups.values()))
     return True, "\n".join(lines), summary, notable
 
@@ -338,10 +411,10 @@ def assign_nets(board) -> tuple:
     return True, "\n".join(lines), lines[0] + (" (conflicts)" if conflicts else ""), bool(conflicts)
 
 
-COMMANDS = {"build": build, "apply": apply, "assign_group": assign_group, "assign_nets": assign_nets}
+COMMANDS = {"export": export_topo, "import": import_topo, "assign_group": assign_group, "assign_nets": assign_nets}
 
 
-def launch(root: Path, command: str = "build") -> int:
+def launch(root: Path, command: str = "export") -> int:
     from kipy import KiCad
 
     from . import dialog

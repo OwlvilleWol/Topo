@@ -21,7 +21,7 @@ def test_package_layout_and_metadata(tmp_path):
     archive = zipfile.ZipFile(_tool("build_package").build(tmp_path))
     names = set(archive.namelist())
     assert {"metadata.json", "resources/icon.png", "plugins/plugin.json", "plugins/launch.py",
-            "plugins/requirements.txt", "plugins/icon_24.png", "plugins/icon_48.png"} <= names
+            "plugins/requirements.txt", "plugins/icons/export_24.png", "plugins/icons/import_48.png"} <= names
     for path in (ROOT / "topo").rglob("*.py"):
         if "__pycache__" not in path.parts:
             assert f"plugins/{path.relative_to(ROOT).as_posix()}" in names
@@ -48,6 +48,9 @@ def test_actions_are_packaged(tmp_path):
         assert f"plugins/{action['entrypoint']}" in names
         for icon in action["icons-light"] + action["icons-dark"]:
             assert (ROOT / "kicad_plugin" / icon).is_file()
+            assert f"plugins/{icon}" in names
+    icons = [tuple(a["icons-light"]) for a in plugin["actions"]]
+    assert len(set(icons)) == len(icons), "each action has its own icon"
 
 
 def test_installed_action_finds_its_bundled_code(tmp_path):
@@ -70,6 +73,12 @@ def test_installed_action_finds_its_bundled_code(tmp_path):
 
 
 def test_dev_install_points_at_checkout(tmp_path):
-    destination = _tool("install_kicad_plugin").install(tmp_path / "topo")
+    installer = _tool("install_kicad_plugin")
+    stale = tmp_path / "topo" / "build_topo.py"
+    installer.install(tmp_path / "topo")
+    stale.write_text("old entry point")
+    destination = installer.install(tmp_path / "topo")
+    assert not stale.exists()
+    assert (destination / "icons" / "export_24.png").is_file()
     assert json.loads((destination / "checkout.json").read_text())["root"] == str(ROOT)
     assert (destination / "plugin.json").is_file()

@@ -15,13 +15,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTION_FILES = ("plugin.json", "requirements.txt", "icon_24.png", "icon_48.png")
+ACTION_FILES = ("plugin.json", "requirements.txt")
 
 
 def action_files() -> list:
-    """The manifest, icons and every entry script in kicad_plugin/."""
+    """The manifest, every entry script in kicad_plugin/ and the action icons (icons/)."""
     scripts = sorted(path.name for path in (ROOT / "kicad_plugin").glob("*.py"))
-    return list(ACTION_FILES) + scripts
+    icons = sorted(f"icons/{path.name}" for path in (ROOT / "kicad_plugin" / "icons").glob("*.png"))
+    return list(ACTION_FILES) + scripts + icons
 
 
 def identifier() -> str:
@@ -43,7 +44,12 @@ def install(destination: Path) -> Path:
             json.loads(manifest.read_text(encoding="utf-8"))["identifier"] != identifier()):
         raise RuntimeError(f"{destination} exists and is not the Topo plugin")
     destination.mkdir(parents=True, exist_ok=True)
-    for name in action_files():
+    wanted = set(action_files())
+    for stale in [*destination.glob("*.py"), *destination.glob("*.png"), *destination.glob("icons/*.png")]:
+        if stale.relative_to(destination).as_posix() not in wanted:   # renamed or removed since
+            stale.unlink()
+    for name in wanted:
+        (destination / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / "kicad_plugin" / name, destination / name)
     (destination / "checkout.json").write_text(json.dumps({"root": str(ROOT)}), encoding="utf-8")
     return destination

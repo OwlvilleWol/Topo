@@ -51,3 +51,82 @@ def test_cli_check(source, capsys):
     assert cli.main(["check", str(source)]) == 0
     out = capsys.readouterr().out
     assert "Topo_MCU: 2 parts, 2 tracks, 1 vias, 1 crossing; topo nets: Topo_BUS" in out
+
+
+# --- updating an existing topo board (Build when it exists; topo/refresh.py) -------------------
+
+from topo import board as boardmod, sexpr
+from topo.sexpr import Sym
+
+
+def _edit_topo(source, edit):
+    path = topo_board_path(source)
+    root = sexpr.loads(path.read_text(encoding="utf-8"))
+    edit(root)
+    path.write_text(sexpr.dumps(root) + "\n", encoding="utf-8")
+
+
+def _topo_footprint(root, name):
+    return next(node for node in root[1:] if sexpr.tag(node) == "footprint" and node[1] == name)
+
+
+def _move_mcu_in_topo(root):
+    at = sexpr.child(_topo_footprint(root, "Topo_MCU"), "at")
+    at[1:] = [30.0, 30.0, 90.0]
+    root.append([Sym("segment"), [Sym("start"), 30.0, 30.0], [Sym("end"), 45.0, 20.0], [Sym("width"), 0.65],
+                 [Sym("layer"), "F.Cu"], [Sym("net"), "Topo_BUS"], [Sym("uuid"), "11111111-2222-4333-8444-555555555555"]])
+
+
+def _read_topo(source):
+    return boardmod.parse(topo_board_path(source).read_text(encoding="utf-8"))
+
+
+def test_update_keeps_topo_placement_and_routing(source):
+    build_topo(source)
+    _edit_topo(source, _move_mcu_in_topo)
+    result = build_topo(source, update=True)
+    assert result.ok and result.updated, result.report()
+    topo = _read_topo(source)
+    mcu = next(fp for fp in topo.footprints if fp.reference == "Topo_MCU")
+    assert (mcu.pose.x, mcu.pose.y, mcu.pose.angle) == (30, 30, 90)
+    assert [t.uuid for t in topo.tracks] == ["11111111-2222-4333-8444-555555555555"]
+    # pads turned with the footprint: absolute angle 90 for pads that were at 0
+    assert {pad.angle for pad in mcu.pads} == {90}
+    assert result.backup is not None and (result.backup / "two_groups-topo.kicad_pcb").exists()
+
+
+def test_update_picks_up_changes_inside_a_group(source):
+    build_topo(source)
+    before = next(fp for fp in _read_topo(source).footprints if fp.reference == "Topo_MCU")
+    text = source.read_text(encoding="utf-8")
+    source.write_text(text.replace("(at 15 25 90)", "(at 16 25 90)"), encoding="utf-8")   # C1 moves 1 mm
+    result = build_topo(source, update=True)
+    assert not any("follows" in str(issue) for issue in result.issues)    # rearranged, not moved
+    after = next(fp for fp in _read_topo(source).footprints if fp.reference == "Topo_MCU")
+    assert after.pose == before.pose
+    assert sorted(p.center for p in after.pads) != sorted(p.center for p in before.pads) or \
+        after.shapes != before.shapes
+    import json
+    state = json.loads((source.parent / "Topo" / "topo-state.json").read_text())
+    c1 = next(m for m in state["groups"]["Topo_MCU"]["members"].values() if m["reference"] == "C1")
+    assert c1["pose"][:2] == [16, 25]
+
+
+def test_group_moved_in_the_source_takes_its_topo_footprint_along(source):
+    import json
+    build_topo(source)
+    before = next(fp for fp in _read_topo(source).footprints if fp.reference == "Topo_CONN").pose
+    text = source.read_text(encoding="utf-8")
+    source.write_text(text.replace("(at 45 20)", "(at 47 21)"), encoding="utf-8")    # J1, alone in Topo_CONN
+    result = build_topo(source, update=True)
+    assert any("follows" in str(issue) for issue in result.issues)
+    after = next(fp for fp in _read_topo(source).footprints if fp.reference == "Topo_CONN").pose
+    assert (after.x - before.x, after.y - before.y) == pytest.approx((2, 1))
+
+
+def test_update_refuses_an_open_topo_board(source):
+    build_topo(source)
+    lock = topo_board_path(source).parent / f"~{topo_board_path(source).name}.lck"
+    lock.write_text("{}")
+    result = build_topo(source, update=True)
+    assert not result.ok and "open in KiCad" in result.report()

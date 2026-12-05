@@ -51,7 +51,7 @@ def test_jumper_flag(files):
 def test_layers_detail_obstacles_and_outline(files, topo_board):
     names = {layer.name: layer.user_name for layer in topo_board.layers}
     assert names["User.1"] == "Topo.Detail" and names["User.2"] == "Topo.Obstacles"
-    assert len(topo_board.outline) == 1
+    assert len(topo_board.outline) == 2         # the board rectangle, and J1's cut-out mirrored
     obstacles = [s for s in topo_board.shapes if s.layer == "User.2"]
     assert obstacles, "R9, the leaving bus track and the GND plane outline"
     mcu = next(fp for fp in topo_board.footprints if fp.reference == "Topo_MCU")

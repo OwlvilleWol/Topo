@@ -8,9 +8,19 @@ beside KiCad and talks to the open board through `kicad-python`.
 ```
 kicad_plugin/   the KiCad action: plugin.json, launch.py, requirements.txt, icons
 topo/           the plugin's code (launch.py calls topo.launcher.launch)
-tools/          build_package.py (PCM zip), install_kicad_plugin.py (dev install)
+tools/          build_package.py (PCM zip), install_kicad_plugin.py (dev install),
+                make_icons.py (redraws kicad_plugin/icon_64.png and kicad_plugin/icons/)
 tests/          pytest
 ```
+
+## Commands (PCB editor toolbar)
+
+- **Topo: Assign group**: put the selected footprints in a topo group (their `Topo` field).
+- **Topo: Assign net group**: put the nets of the selected items in a topo net group (`Topo/topo-nets.json`).
+- **Topo: Export to topo board**: write `Topo/<board>-topo.kicad_pcb`, or update it (keeps
+  the topo placement and routing; the topo board must be saved and closed).
+- **Topo: Import from topo board**: move the groups to match the saved topo board, copy its
+  outline, and draw its routing on guide layers. One Ctrl+Z undoes it.
 
 ## Build the package
 

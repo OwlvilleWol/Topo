@@ -32,10 +32,10 @@ sys.path[1:1] = first
 
 
 def run(command: str) -> None:
-    """Called by the action entry points (build_topo.py, assign_group.py, assign_nets.py)."""
+    """Called by the action entry points (export_topo.py, import_topo.py, assign_group.py, assign_nets.py)."""
     from topo.launcher import launch
     raise SystemExit(launch(root, command))
 
 
 if __name__ == "__main__":
-    run("build")
+    run("export")

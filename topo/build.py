@@ -6,6 +6,7 @@ command line (files only).
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
@@ -22,6 +23,8 @@ class Result:
     written: list = field(default_factory=list)     # Paths
     issues: list = field(default_factory=list)      # model.Issue
     model: model.Model | None = None
+    updated: bool = False                           # an existing topo board was refreshed
+    backup: Path | None = None                      # where the replaced files were copied
 
     @property
     def ok(self) -> bool:
@@ -31,7 +34,9 @@ class Result:
         lines = [str(issue) for issue in self.issues]
         if self.model is not None:
             lines.append(f"{len(self.model.groups)} topo groups, {len(self.model.nets)} topo nets")
-        lines.extend(f"wrote {path}" for path in self.written)
+        lines.extend(f"{'updated' if self.updated else 'wrote'} {path}" for path in self.written)
+        if self.backup is not None:
+            lines.append(f"the previous files are in {self.backup}")
         if not self.written:
             lines.append("nothing written")
         return "\n".join(lines)
@@ -69,10 +74,35 @@ def load_model(source_pcb: Path, board_text: str | None = None,
     return model.build(board, nets, assigned_nets=NetStore.for_board(source_pcb).net_map())
 
 
+BACKUPS = "backups"
+KEEP_BACKUPS = 10
+
+
+def backup(paths, folder: Path) -> Path | None:
+    """Copy the files about to be replaced into Topo/backups/<time>/, keeping the last few."""
+    import datetime
+    import shutil
+    existing = [Path(path) for path in paths if Path(path).exists()]
+    if not existing:
+        return None
+    target = folder / BACKUPS / datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    target.mkdir(parents=True, exist_ok=True)
+    for path in existing:
+        shutil.copy2(path, target / path.name)
+    for old in sorted((folder / BACKUPS).iterdir())[:-KEEP_BACKUPS]:
+        shutil.rmtree(old, ignore_errors=True)
+    return target
+
+
 def build_topo(source_pcb: Path, board_text: str | None = None,
-               netclass_map: Mapping[str, list] | None = None, force: bool = False) -> Result:
-    """board_text and netclass_map come from the live board when given; otherwise the saved
-    .kicad_pcb and the patterns in its .kicad_pro are used."""
+               netclass_map: Mapping[str, list] | None = None, force: bool = False,
+               update: bool = False) -> Result:
+    """Write the topo board. When it exists already: update=True refreshes it from the
+    source and keeps the topo placement and routing (refresh.py); force=True writes a new
+    one over it; otherwise nothing is written. board_text and netclass_map come from the
+    live board when given; otherwise the saved .kicad_pcb and its .kicad_pro are used."""
+    from . import refresh
+
     source_pcb = Path(source_pcb)
     project = netclasses.load_project(source_pcb.with_suffix(".kicad_pro"))
     topo = load_model(source_pcb, board_text, netclass_map, project)
@@ -81,20 +111,36 @@ def build_topo(source_pcb: Path, board_text: str | None = None,
         return result
 
     target = topo_board_path(source_pcb)
-    if target.exists() and not force:
+    folder = topo_folder(source_pcb)
+    exists = target.exists()
+    if exists and not (force or update):
         result.issues.insert(0, model.Issue(model.ERROR,
-            f"The topo board already exists ({FOLDER}/{target.name}). Building it again would throw away "
-            "your topo arrangement and routing, so Topo left it alone.\n"
-            "- To move this board's groups to match the topo board: Topo: Apply topo board.\n"
-            f"- To start over: delete {FOLDER}/{target.name} (close it in KiCad first) and build again."))
+            f"The topo board already exists ({FOLDER}/{target.name}); nothing was written. "
+            "Export again and answer Yes to update it (your topo placement and routing are kept)."))
         return result
     if is_open(target):
-        result.issues.append(model.Issue(model.ERROR, f"{target.name} is open in KiCad; close it first"))
+        result.issues.append(model.Issue(model.ERROR, f"{target.name} is open in KiCad. Save and close it, "
+                                                      "then export again."))
         return result
 
-    folder = topo_folder(source_pcb)
+    if exists and update:
+        old_project_path = target.with_suffix(".kicad_pro")
+        old_project = (json.loads(old_project_path.read_text(encoding="utf-8"))
+                       if old_project_path.exists() else {})
+        state_file = state_path(source_pcb)
+        state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
+        refreshed = refresh.refresh(topo, project, source_pcb.stem, target.read_text(encoding="utf-8"),
+                                    old_project, state)
+        files = refreshed.files
+        result.issues.extend(refreshed.notes)
+        result.updated = True
+    else:
+        files = generate.generate(topo, project, source_pcb.stem)
+
     folder.mkdir(exist_ok=True)
-    for name, content in generate.generate(topo, project, source_pcb.stem).items():  # never topo-nets.json
+    if exists:
+        result.backup = backup([folder / name for name in files], folder)
+    for name, content in files.items():  # never topo-nets.json
         path = folder / name
         path.write_text(content, encoding="utf-8")
         result.written.append(path)
