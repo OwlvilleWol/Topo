@@ -1,0 +1,170 @@
+# Topo: design plan
+
+Status: draft, 2026-12-05. Target: KiCad 10, IPC API (kicad-python 0.9.x).
+
+## The idea in one paragraph
+
+The user places (and maybe routes) small groups of parts locally in the **source board**,
+assigns each finished group a `Topo_*` component class, and assigns the important
+groups of nets a `Topo_*` net class. Topo then generates a **topo board**. In it, each group
+is one footprint and each topo net class is one net, so the user can arrange the
+big picture: where the groups sit, and how the buses run between them. Topo then
+syncs back. Each group's parts and local routing move and rotate rigidly to match its
+topo footprint, and the topo routing becomes guide graphics on the source board.
+Later, changes inside a group in the source board flow back into its topo footprint.
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| source board | The real design, `<name>.kicad_pcb`. |
+| topo group | All footprints in component class `Topo_<G>`. A footprint belongs to at most one. |
+| topo net | All nets in net class `Topo_<N>`. A net belongs to at most one. |
+| topo board | `Topo/<name>-topo.kicad_pcb`, generated, with its own `.kicad_pro`. |
+| topo footprint | One per topo group in the topo board. |
+| owned items | What moves with a group: its footprints plus the tracks, vias, zones and graphics that belong to it (rules below). |
+| guides | Topo routing copied onto user layers of the source board, to route the real nets along. |
+
+## What the KiCad 10 API gives us (checked in kicad-python 0.9.3)
+
+What the API settles:
+
+- **Read the live board in full**: `Board.get_as_string()` returns the board as an
+  S-expression without saving. Component classes are **not** exposed as API fields, so we
+  parse them from this text (`(component_classes (class "Topo_X"))` on each footprint).
+- **Net classes**: `get_netclass_for_nets()` gives the effective net class (patterns
+  included). `get_items_by_netclass()` exists too.
+- **Edit the live board with undo**: `begin_commit()` / `update_items()` / `push_commit()`.
+  All of one sync is a single undo step.
+- **Create items from S-expression text**: `ParseAndCreateItemsFromString` (raw command;
+  kicad-python doesn't wrap it yet). It works like Paste, so we can inject whole footprints and
+  graphics into an open board.
+- **Pad geometry**: `get_pad_shapes_as_polygons()`, `get_item_bounding_box()`.
+- **Layers**: `get_enabled_layers()` / `set_enabled_layers()` (this *deletes* content on
+  layers it disables, so we only ever add). `get_layer_name()`, but **no layer rename**.
+- **Flip**: `flip_items()` exists (needed if a topo footprint changes sides).
+
+What it does not give us:
+
+- **No open/create document.** The first topo board must be written as a file.
+  The user opens it in the standalone PCB Editor, which runs as a separate process with its own API socket.
+- An action only talks to the board it was started from (`KICAD_API_SOCKET`).
+
+### Resulting architecture
+
+> Each side edits **its own live board through the API** and reads the **other side's
+> saved file**.
+
+- Run from the source board: *Build topo board* (writes the files), and *Apply topo*
+  (reads the saved topo board, moves the source items, writes the guides).
+- Run from the topo board: *Refresh from source* (reads the saved source board and
+  rebuilds the topo footprints' contents in place).
+
+So the only requirement is that the user saves the other board first. Topo can check its
+`.lck` file and modification time and warn about this. It can never touch a board with unsaved changes.
+
+## Shared coordinate frame
+
+The topo board uses the source board's coordinates. The board outline is copied 1:1, and each
+topo footprint starts at its group's bounding-box centre with 0° rotation. Its **reference
+pose** `P_ref` is stored on the topo footprint (hidden fields) and in the state file.
+
+- **Apply (topo → source)**: `D = P_topo · P_ref⁻¹`, applied to every owned item, then
+  `P_ref := P_topo`. Guides need no transform because the frames are the same.
+- **Refresh (source → topo)**: footprint contents = `P_ref⁻¹ · (owned items in source)`,
+  drawn at the current `P_topo`. Moves in the topo board survive a refresh.
+- **Whole group moved in the source** (not just rearranged inside): detected with a
+  best-fit rigid transform of the member footprint poses against the last-sync snapshot. A
+  small residual means the group moved as a whole, so the topo footprint follows. A large
+  residual means the group was rearranged inside, so only its contents are rebuilt.
+
+State lives in `Topo/topo-state.json`: last-sync poses of every topo footprint and every
+member footprint, keyed by footprint UUID. If both sides changed the same group since the
+last sync, it's a conflict, and Topo reports it instead of guessing.
+
+## The topo board
+
+A separate KiCad project in `Topo/`: `<name>-topo.kicad_pro` + `<name>-topo.kicad_pcb`.
+Each group gets **one footprint**, embedded in the board (no library), with:
+
+- **Reference** `Topo_<G>`. Hidden fields hold the class name, `P_ref` and the member UUIDs.
+- **Courtyard**: the union of the members' courtyards (convex hull in v1) on F/B.CrtYd,
+  so courtyard DRC works between groups.
+- **One pad per topo net per side**: the bounding polygon (convex hull) of all the
+  group's pads on that topo net, as a custom-shape SMD pad. Its net is the topo net (one
+  net per `Topo_<N>`, named like the class). Through-hole pads count towards both outer
+  sides, so a group with TH pads on a topo net gets a hull pad on F.Cu *and* B.Cu. Pad
+  number = the topo net name. All pads on other nets are left out.
+  This deliberately hides how a net is routed inside the group. If that matters, the
+  user should split the group. (An option to keep the real pads may come later.)
+- **Detail** (`Topo.Detail` user layer, non-blocking graphics): the members' pads,
+  silkscreen and fab outlines, and the owned tracks.
+- **Obstacles** (`Topo.Obstacles` user layer, non-blocking graphics): the group's vias and
+  through holes on nets that aren't topo nets. They show where routing through the group
+  is constrained, without DRC treating them as copper.
+
+Also copied: the board outline (Edge.Cuts) and the stackup, so layer names match.
+- **Everything outside the groups** goes on `Topo.Obstacles` as plain board graphics,
+  never as footprints or copper, so nothing blocks topo routing:
+  - footprints in no group (connectors, mounting holes): courtyard, pads and holes;
+  - tracks, vias and zones no group owns.
+  The topo board is written as a file, so Topo names these user layers itself.
+- **Topo net classes** in the topo `.kicad_pro`: one per topo net. Its track width is the
+  bus width, `n·w + (n−1)·clearance` from the source net class, so a topo trace takes up the
+  space the real bus will need.
+- The board has no schematic. Its connectivity is just the pad nets, and its ratsnest is the
+  topo netlist. (*Update PCB from Schematic* must never be run on it; the README will say so.)
+
+## Which items a group owns
+
+1. Its member footprints.
+2. Tracks, arcs, vias and zones on **internal nets**: nets whose pads all belong to the group.
+3. Items on other nets that lie **entirely inside the group's courtyard hull**, such as
+   fanout stubs and vias toward a bus.
+4. Board graphics and text inside the hull, but only on non-copper user/fab layers (opt-in).
+
+Items that cross the hull boundary on external nets aren't owned. They're left in place and
+reported, because the move will disconnect them. That's expected: the guides show where they have to go.
+Board-wide zones (GND planes) are never owned.
+
+## Guides in the source board
+
+Every track, arc and via on a topo net in the topo board becomes a graphic shape on the source board's
+guide layer for its copper layer (`TopoGuide.F.Cu`, `TopoGuide.In1.Cu`, …), at the topo
+track width. Each Apply replaces the guide layers' content entirely. The guide layers are
+user layers that Topo enables. Since the API can't rename layers, the first run either
+asks the user to name them in Board Setup or writes the names into the file while the board is
+closed. *(Decide this in the spike.)*
+
+## Validation (before every operation)
+
+- A footprint in two `Topo_*` component classes, or a net in two `Topo_*` net classes.
+- Empty classes, or topo nets with pads in only one group (nothing to connect).
+- A topo footprint flipped to the other side (not supported in v1, reported).
+- The other board unsaved or stale (`.lck`, mtime).
+
+## Roadmap
+
+0. **Spike in KiCad 10** (throwaway scripts against a small test board). Confirm:
+   component classes in `get_as_string()` (static from the schematic *and* dynamic from
+   Board Setup rules?); `ParseAndCreateItemsFromString` with footprints that carry pads and nets
+   (does paste keep net names or create nets?); separate API sockets for the source and topo editors;
+   commit and undo of a large rigid move; enabling and naming user layers; how an action
+   shows messages to the user (IPC plugins have no wx).
+1. **Core**: an S-expression reader/writer (pure Python, no dependencies), a model
+   (groups, nets, owned items, rigid transforms), extraction from board text, and
+   validation. Unit-tested on fixture boards, with no KiCad needed.
+2. **Build topo board**: write the topo project files from the source board.
+3. **Apply topo**: rigid moves and guides into the live source board, as one commit.
+4. **Refresh from source**: rebuild topo footprint contents (live in the topo board).
+   Whole-group move detection. Conflicts.
+5. Later: flips, helpers to create the classes, an option for real pads instead of hulls,
+   concave hulls.
+
+## Decisions
+
+1. **Pads**: one convex-hull pad per topo net per side per group (2026-12-05). Real pads
+   may come later as an option.
+2. **Obstacles** (parts outside the groups, unowned routing, and non-topo vias and holes inside groups):
+   non-blocking graphics on `Topo.Obstacles`, not locked footprints (2026-12-05).
+3. **File names**: `Topo/<name>-topo.kicad_pcb` with its own `.kicad_pro`.
