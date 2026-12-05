@@ -125,6 +125,58 @@ def show(title: str, text: str, error: bool = False) -> None:
     _native_alert(title, text, error)
 
 
+def notify(title: str, text: str, details: str = "", seconds: float = 3.0) -> None:
+    """A short message near the bottom of the screen that fades by itself (KiCad's API can't
+    write to its status bar). With details, it stays longer and a click opens them."""
+    print(text)
+    if tk is None:
+        return
+    try:
+        root = _root()
+    except tk.TclError:
+        _native_alert(title, text + (f"\n\n{details}" if details else ""), False)
+        return
+    clicked = {"value": False}
+    root.overrideredirect(True)
+    background, foreground = "#2d2d2d", "#ffffff"
+    frame = tk.Frame(root, bg=background, padx=18, pady=12, highlightthickness=1, highlightbackground="#555555")
+    frame.pack()
+    widgets = [frame, tk.Label(frame, text=text, bg=background, fg=foreground, font=("TkDefaultFont", 14),
+                               wraplength=700, justify="left")]
+    widgets[-1].pack(anchor="w")
+    if details:
+        widgets.append(tk.Label(frame, text="Click for details", bg=background, fg="#8ab4f8",
+                                font=("TkDefaultFont", 11)))
+        widgets[-1].pack(anchor="w", pady=(4, 0))
+        seconds = max(seconds, 7.0)
+
+    def close(*_):
+        root.destroy()
+
+    def click(*_):
+        clicked["value"] = bool(details)
+        root.destroy()
+
+    for widget in widgets:
+        widget.bind("<Button-1>", click)
+
+    def fade(alpha=1.0):
+        if alpha <= 0.05:
+            close()
+            return
+        root.attributes("-alpha", alpha)
+        root.after(40, fade, alpha - 0.08)
+
+    root.update_idletasks()
+    width, height = root.winfo_reqwidth(), root.winfo_reqheight()
+    root.geometry(f"+{(root.winfo_screenwidth() - width) // 2}+{root.winfo_screenheight() - height - 110}")
+    root.deiconify()
+    root.after(int(seconds * 1000), fade)
+    root.mainloop()
+    if clicked["value"]:
+        show(title, details)
+
+
 def ask_yes_no(title: str, text: str) -> bool:
     """False when there is no Tk (the safe answer)."""
     print(text)

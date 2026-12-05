@@ -3,8 +3,12 @@
 Commands: build (write the topo board), apply (move the source groups to match the saved
 topo board and draw its routing as guides), assign_group (selected footprints -> a topo
 group, through their Topo field), assign_nets (nets of the selected pads, tracks, vias and
-zones -> a topo net group, in Topo/topo-nets.json). Reports are shown in a dialog and
-appended to Topo/topo.log.
+zones -> a topo net group, in Topo/topo-nets.json). Full reports are appended to
+Topo/topo.log.
+
+Each command returns (ok, details) or (ok, details, summary, notable). A success with a
+summary shows just that, as a message that fades by itself; when notable, a click on it
+opens the details. Failures show the details in a window.
 """
 from __future__ import annotations
 
@@ -38,7 +42,15 @@ def _log(source: Path, command: str, text: str) -> None:
 def build(board) -> tuple:
     from .build import build_topo
     result = build_topo(source_path(board), board.get_as_string(), live_netclasses(board))
-    return result.ok, result.report()
+    if not result.ok:
+        return False, result.report()
+    pcb = next(path for path in result.written if path.suffix == ".kicad_pcb")
+    summary = (f"Topo board written: {pcb.parent.name}/{pcb.name} "
+               f"({len(result.model.groups)} groups, {len(result.model.nets)} nets)")
+    warnings = sum(issue.level != "error" for issue in result.issues)
+    if warnings:
+        summary += f", {warnings} warning{'s' if warnings != 1 else ''}"
+    return True, result.report(), summary, bool(warnings)
 
 
 # --- apply topo --------------------------------------------------------------------------
@@ -190,7 +202,18 @@ def apply(board) -> tuple:
     if is_open(topo_path):
         lines.append(f"{topo_path.name} is open: this used it as last saved, without unsaved changes.")
     lines.append("One Ctrl+Z undoes all of it.")
-    return True, "\n".join(lines)
+    count = len(plan.moving())
+    summary = (f"Topo applied: {count} group{'s' if count != 1 else ''} moved, {len(created)} guides drawn"
+               if count else f"Topo applied: no group moved, {len(created)} guides drawn")
+    cut = sum(len(group.owned.cut) for group in plan.moving())
+    extra = [f"{len(plan.skipped())} kept" if plan.skipped() else "", f"{cut} crossing items disconnected" if cut else "",
+             f"{len(problems)} problems" if problems else ""]
+    extra = [text for text in extra if text]
+    if extra:
+        summary += " (" + ", ".join(extra) + ")"
+    notable = bool(extra or plan.issues or plan.shared or enabled
+                   or any(g.status == applymod.SKIPPED for g in plan.groups.values()))
+    return True, "\n".join(lines), summary, notable
 
 
 # --- assign group ----------------------------------------------------------------------
@@ -264,7 +287,7 @@ def assign_group(board) -> tuple:
     if conflicts:
         lines.append("These also have a different Topo_ component class (from the schematic), which "
                      f"conflicts with the field: {', '.join(conflicts)}")
-    return True, "\n".join(lines)
+    return True, "\n".join(lines), lines[0] + (" (conflicts)" if conflicts else ""), bool(conflicts)
 
 
 # --- assign nets -----------------------------------------------------------------------
@@ -312,7 +335,7 @@ def assign_nets(board) -> tuple:
     if conflicts:
         lines.append("These are also in a different Topo_ net class in KiCad, which conflicts: "
                      + ", ".join(conflicts))
-    return True, "\n".join(lines)
+    return True, "\n".join(lines), lines[0] + (" (conflicts)" if conflicts else ""), bool(conflicts)
 
 
 COMMANDS = {"build": build, "apply": apply, "assign_group": assign_group, "assign_nets": assign_nets}
@@ -327,11 +350,13 @@ def launch(root: Path, command: str = "build") -> int:
     try:
         board = KiCad().get_board()
         source = source_path(board)
-        ok, report = COMMANDS[command](board)
+        ok, report, summary, notable = (*COMMANDS[command](board), "", False)[:4]
     except Exception as error:  # show it rather than fail silently inside KiCad
-        ok, report = False, f"{type(error).__name__}: {error}\n\n{traceback.format_exc()}"
+        ok, report, summary, notable = False, f"{type(error).__name__}: {error}\n\n{traceback.format_exc()}", "", False
     if source is not None and report:
         _log(source, command, report)
-    if report:
+    if ok and summary:
+        dialog.notify(TITLE, summary, report if notable else "")
+    elif report:
         dialog.show(TITLE, report, error=not ok)
     return 0 if ok else 1
