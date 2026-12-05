@@ -9,10 +9,46 @@
   },
   "actions": [
     {
-      "identifier": "open-topo",
-      "name": "Topo",
-      "description": "Open the Topo topology planner for this board",
-      "entrypoint": "launch.py",
+      "identifier": "assign-group",
+      "name": "Topo: Assign group",
+      "description": "Put the selected footprints in a topo group",
+      "entrypoint": "assign_group.py",
+      "show-button": true,
+      "scopes": [
+        "pcb"
+      ],
+      "icons-light": [
+        "icon_24.png",
+        "icon_48.png"
+      ],
+      "icons-dark": [
+        "icon_24.png",
+        "icon_48.png"
+      ]
+    },
+    {
+      "identifier": "assign-nets",
+      "name": "Topo: Assign net group",
+      "description": "Put the nets of the selected pads, tracks and vias in a topo net group",
+      "entrypoint": "assign_nets.py",
+      "show-button": true,
+      "scopes": [
+        "pcb"
+      ],
+      "icons-light": [
+        "icon_24.png",
+        "icon_48.png"
+      ],
+      "icons-dark": [
+        "icon_24.png",
+        "icon_48.png"
+      ]
+    },
+    {
+      "identifier": "build-topo",
+      "name": "Topo: Build topo board",
+      "description": "Write the topo board for this board",
+      "entrypoint": "build_topo.py",
       "show-button": true,
       "scopes": [
         "pcb"

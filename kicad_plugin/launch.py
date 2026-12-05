@@ -1,4 +1,4 @@
-"""KiCad action entry point.
+"""Shared start-up for the KiCad actions: finds the topo package and runs a command.
 
 Installed from the package (tools/build_package.py), the topo package sits next to this
 file. A development install (tools/install_kicad_plugin.py) instead points to one
@@ -29,6 +29,13 @@ first = [path for path in sys.path if path and os.path.normcase(os.path.abspath(
 for path in first:
     sys.path.remove(path)
 sys.path[1:1] = first
-from topo.launcher import launch  # noqa: E402
 
-raise SystemExit(launch(root))
+
+def run(command: str) -> None:
+    """Called by the action entry points (build_topo.py, assign_group.py, assign_nets.py)."""
+    from topo.launcher import launch
+    raise SystemExit(launch(root, command))
+
+
+if __name__ == "__main__":
+    run("build")

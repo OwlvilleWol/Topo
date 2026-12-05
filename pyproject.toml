@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Layout topology planning for KiCad PCBs"
 # KiCad for macOS ships Python 3.9, and the action runs in KiCad's interpreter.
 requires-python = ">=3.9"
-dependencies = ["kicad-python>=0.7,<1"]
+dependencies = ["kicad-python>=0.9,<1"]
 
 [project.optional-dependencies]
 test = ["pytest>=8,<10"]

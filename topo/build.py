@@ -12,6 +12,7 @@ from typing import Mapping
 
 from . import board as boardmod
 from . import generate, model, netclasses
+from .assignments import NetStore
 
 FOLDER = "Topo"
 
@@ -60,7 +61,7 @@ def build_topo(source_pcb: Path, board_text: str | None = None,
     text = board_text if board_text is not None else source_pcb.read_text(encoding="utf-8")
     board = boardmod.parse(text)
     nets = netclass_map if netclass_map is not None else netclasses.resolve(project, board.nets())
-    topo = model.build(board, nets)
+    topo = model.build(board, nets, assigned_nets=NetStore.for_board(source_pcb).net_map())
     result = Result(issues=list(topo.issues), model=topo)
     if not topo.ok:
         return result
@@ -76,7 +77,7 @@ def build_topo(source_pcb: Path, board_text: str | None = None,
 
     folder = topo_folder(source_pcb)
     folder.mkdir(exist_ok=True)
-    for name, content in generate.generate(topo, project, source_pcb.stem).items():
+    for name, content in generate.generate(topo, project, source_pcb.stem).items():  # never topo-nets.json
         path = folder / name
         path.write_text(content, encoding="utf-8")
         result.written.append(path)

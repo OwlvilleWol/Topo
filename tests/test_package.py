@@ -40,10 +40,12 @@ def test_build_is_reproducible(tmp_path):
     assert builder.build(tmp_path / "b").read_bytes() == first
 
 
-def test_action_icons_exist():
+def test_actions_are_packaged(tmp_path):
     plugin = json.loads((ROOT / "kicad_plugin" / "plugin.json").read_text(encoding="utf-8"))
+    names = zipfile.ZipFile(_tool("build_package").build(tmp_path)).namelist()
     for action in plugin["actions"]:
         assert (ROOT / "kicad_plugin" / action["entrypoint"]).is_file()
+        assert f"plugins/{action['entrypoint']}" in names
         for icon in action["icons-light"] + action["icons-dark"]:
             assert (ROOT / "kicad_plugin" / icon).is_file()
 
@@ -54,14 +56,15 @@ def test_installed_action_finds_its_bundled_code(tmp_path):
     zipfile.ZipFile(_tool("build_package").build(tmp_path)).extractall(tmp_path / "installed")
     plugins = tmp_path / "installed" / "plugins"
     probe = ("import runpy, topo.launcher as launcher\n"
-             "launcher.launch = lambda root: print(root, launcher.__file__, sep=chr(10)) or 0\n"
+             "launcher.launch = lambda root, command: print(root, launcher.__file__, command, sep=chr(10)) or 0\n"
              "try:\n"
-             f"    runpy.run_path({str(plugins / 'launch.py')!r})\n"
+             f"    runpy.run_path({str(plugins / 'assign_group.py')!r})\n"
              "except SystemExit:\n"
              "    pass\n")
     result = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,
                             cwd=plugins, env={**os.environ, "PYTHONPATH": str(plugins)})
-    root, module = result.stdout.splitlines()
+    root, module, command = result.stdout.splitlines()
+    assert command == "assign_group"
     assert Path(root) == plugins, result.stderr
     assert plugins in Path(module).parents, result.stderr
 

@@ -10,13 +10,15 @@ from pathlib import Path
 
 from . import board as boardmod
 from . import model, netclasses
+from .assignments import NetStore
 from .build import build_topo
 
 
 def check(source: Path) -> int:
     board = boardmod.parse(source.read_text(encoding="utf-8"))
     project = netclasses.load_project(source.with_suffix(".kicad_pro"))
-    topo = model.build(board, netclasses.resolve(project, board.nets()))
+    topo = model.build(board, netclasses.resolve(project, board.nets()),
+                       assigned_nets=NetStore.for_board(source).net_map())
     for issue in topo.issues:
         print(issue)
     for name, group in sorted(topo.groups.items()):

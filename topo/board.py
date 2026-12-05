@@ -75,6 +75,7 @@ class Footprint:
     pads: list
     shapes: list
     node: list | None = None
+    fields: dict = field(default_factory=dict)     # property name -> text
 
     @property
     def courtyard(self) -> list:
@@ -231,10 +232,8 @@ def expand_layers(names: Iterable, copper: list) -> list:
 def _footprint(node, copper) -> Footprint:
     at = child(node, "at")
     pose = Pose(*xy(at), num(at[3]) if at is not None and len(at) > 3 else 0.0)
-    reference = ""
-    for prop in children(node, "property"):
-        if len(prop) > 2 and prop[1] == "Reference":
-            reference = str(prop[2])
+    fields = {str(prop[1]): str(prop[2]) for prop in children(node, "property") if len(prop) > 2}
+    reference = fields.get("Reference", "")
     if not reference:  # pre-KiCad 8 files
         for text in children(node, "fp_text"):
             if len(text) > 2 and text[1] == "reference":
@@ -250,7 +249,7 @@ def _footprint(node, copper) -> Footprint:
             if shape is not None:
                 shapes.append(shape)
     return Footprint(_uuid(node), reference, str(node[1]) if len(node) > 1 else "", pose,
-                     str(value(node, "layer", "F.Cu")), classes, _locked(node), pads, shapes, node)
+                     str(value(node, "layer", "F.Cu")), classes, _locked(node), pads, shapes, node, fields)
 
 
 def _pad(node, fp_pose: Pose, copper) -> Pad:

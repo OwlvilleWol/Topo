@@ -12,6 +12,7 @@ from .board import Board
 from .geometry import bbox, convex_hull, inside
 
 PREFIX = "Topo_"
+FIELD = "Topo"                                 # footprint field holding the bare group name
 ERROR, WARNING = "error", "warning"
 
 
@@ -94,16 +95,27 @@ def is_topo(name: str, prefix: str = PREFIX) -> bool:
     return name.startswith(prefix) and len(name) > len(prefix)
 
 
-def build(board: Board, netclasses: Mapping[str, list], prefix: str = PREFIX) -> Model:
-    """netclasses: board net name -> the names of its net classes."""
+def field_group(fp, prefix: str = PREFIX) -> str:
+    """The group named by the footprint's Topo field ('PSU' -> 'Topo_PSU'), or ''."""
+    text = fp.fields.get(FIELD, "").strip()
+    if text.startswith(prefix):
+        text = text[len(prefix):].strip()
+    return prefix + text if text else ""
+
+
+def build(board: Board, netclasses: Mapping[str, list], prefix: str = PREFIX,
+          assigned_nets: Mapping[str, list] | None = None) -> Model:
+    """netclasses: board net name -> the names of its net classes (from KiCad).
+    assigned_nets: net name -> [topo group], Topo's own assignments (topo-nets.json).
+    A footprint's group comes from its Topo field or a Topo_* component class."""
     issues: list = []
     groups: dict = {}
     group_of: dict = {}
     for fp in board.footprints:
-        topo = sorted({c for c in fp.classes if is_topo(c, prefix)})
+        topo = sorted({c for c in fp.classes if is_topo(c, prefix)} | {field_group(fp, prefix)} - {""})
         if len(topo) > 1:
-            issues.append(Issue(ERROR, f"{fp.reference or fp.uuid} is in more than one topo group: "
-                                       f"{', '.join(topo)}", [fp.uuid]))
+            issues.append(Issue(ERROR, f"{fp.reference or fp.uuid} is in more than one topo group "
+                                       f"(Topo field and component classes): {', '.join(topo)}", [fp.uuid]))
             continue
         if topo:
             groups.setdefault(topo[0], Group(topo[0], [])).footprints.append(fp)
@@ -113,10 +125,15 @@ def build(board: Board, netclasses: Mapping[str, list], prefix: str = PREFIX) ->
 
     nets: dict = {}
     net_of: dict = {}
-    for net in sorted(board.nets()):
-        topo = sorted({c for c in netclasses.get(net, ()) if is_topo(c, prefix)})
+    assigned_nets = assigned_nets or {}
+    board_nets = board.nets()
+    for net in sorted(set(assigned_nets) - board_nets):
+        issues.append(Issue(WARNING, f"net {net} (in {', '.join(assigned_nets[net])}) is not on the board; "
+                                     "renamed or removed?"))
+    for net in sorted(board_nets):
+        topo = sorted({c for c in (*netclasses.get(net, ()), *assigned_nets.get(net, ())) if is_topo(c, prefix)})
         if len(topo) > 1:
-            issues.append(Issue(ERROR, f"net {net} is in more than one topo net class: {', '.join(topo)}"))
+            issues.append(Issue(ERROR, f"net {net} is in more than one topo net group: {', '.join(topo)}"))
             continue
         if topo:
             nets.setdefault(topo[0], TopoNet(topo[0], set())).nets.add(net)
@@ -129,9 +146,10 @@ def build(board: Board, netclasses: Mapping[str, list], prefix: str = PREFIX) ->
 
 def _check_connectivity(model: Model) -> None:
     if not model.groups:
-        model.issues.append(Issue(ERROR, f"no footprint is in a {PREFIX}* component class"))
+        model.issues.append(Issue(ERROR, "no footprint is in a topo group (Topo field or "
+                                         f"{PREFIX}* component class)"))
     if not model.nets:
-        model.issues.append(Issue(ERROR, f"no net is in a {PREFIX}* net class"))
+        model.issues.append(Issue(ERROR, "no net is in a topo net group"))
     reached: dict = {name: set() for name in model.nets}
     for group in model.groups.values():
         for topo in model.topo_pads(group):

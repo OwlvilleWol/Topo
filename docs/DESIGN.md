@@ -82,6 +82,32 @@ State lives in `Topo/topo-state.json`: last-sync poses of every topo footprint a
 member footprint, keyed by footprint UUID. If both sides changed the same group since the
 last sync, it's a conflict, and Topo reports it instead of guessing.
 
+## Assigning groups
+
+KiCad 10's API can't create or assign component classes, and can't assign nets to net
+classes, so Topo keeps its own assignments next to the ones KiCad already has:
+
+| | Topo's own (set by the commands) | Also read from KiCad |
+|---|---|---|
+| component groups | footprint field `Topo` = bare name (`PSU` → `Topo_PSU`) | `Topo_*` component classes |
+| net groups | `Topo/topo-nets.json` (beside the topo board) | `Topo_*` net classes |
+
+If the two sources disagree about a footprint or a net, that's an error. A net in the JSON
+that's no longer on the board is a warning (it was renamed or removed).
+
+- **Topo: Assign group** works on the selected footprints. A dialog offers the existing groups
+  in a dropdown, or takes a new name. Footprints already in a group are moved, and an empty name
+  removes them from any group. The field is written through the API as one undoable commit.
+- **Topo: Assign net group** works on the selected pads, tracks, vias and zones. Their nets go to the
+  chosen group the same way, in `topo-nets.json`.
+- Dialogs use Tk, which KiCad's Python includes on macOS and Windows. On Linux, the plugin needs the
+  system's `python3-tk` package.
+- Risk: *Update PCB from Schematic* with "update footprint fields" turned on may drop fields that
+  aren't on the symbol. The state file records each member's group by its UUID, so lost fields
+  can be restored.
+- KiCad 11 adds `Project.set_net_class_assignments`. With it, net groups can become real
+  `Topo_*` net classes (visible in KiCad, with colours and widths) and the JSON goes away.
+
 ## The topo board
 
 A separate KiCad project in `Topo/`: `<name>-topo.kicad_pro` + `<name>-topo.kicad_pcb`.
