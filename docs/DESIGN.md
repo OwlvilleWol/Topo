@@ -36,9 +36,9 @@ What the API settles:
   included). `get_items_by_netclass()` exists too.
 - **Edit the live board with undo**: `begin_commit()` / `update_items()` / `push_commit()`.
   All of one sync is a single undo step.
-- **Create items from S-expression text**: `ParseAndCreateItemsFromString` (raw command;
-  kicad-python doesn't wrap it yet). It works like Paste, so we can inject whole footprints and
-  graphics into an open board.
+- **Create items**: `create_items()` with protobuf objects creates footprints (pads, nets
+  and all, including nets the board doesn't have yet) and graphics in the open board.
+  `ParseAndCreateItemsFromString` (paste from text) does nothing on KiCad 10.0.6.
 - **Pad geometry**: `get_pad_shapes_as_polygons()`, `get_item_bounding_box()`.
 - **Layers**: `get_enabled_layers()` / `set_enabled_layers()` (this *deletes* content on
   layers it disables, so we only ever add). `get_layer_name()`, but **no layer rename**.
@@ -169,14 +169,31 @@ closed. *(Decide this in the spike.)*
 - A topo footprint flipped to the other side (not supported in v1, reported).
 - The other board unsaved or stale (`.lck`, mtime).
 
+## Live API results (KiCad 10.0.6, kicad-python 0.9.3, 2026-12-05)
+
+Tested from a terminal against `Topo-sandbox/ECalTopoSandbox` (reverted afterwards):
+
+| What | Result |
+|---|---|
+| `board.name` / `project.path` | bare file name / project folder |
+| `get_as_string()` | whole board, unsaved edits included (1 MB in well under a second) |
+| Add, change, remove a custom footprint field (`Topo`) via `update_items` | works |
+| `run_action("common.Interactive.undo")` | undoes exactly one pushed commit |
+| Rigid move of 40 footprints and 100 tracks in one commit | 0.07 s, one undo restores all |
+| `create_items` with a copied `FootprintInstance` | works; pads keep nets; new net names are created |
+| `create_items` with a graphic on `User.1` | works |
+| `ParseAndCreateItemsFromString`, even with KiCad's own selection text | **creates nothing** (empty response) |
+| User layer names | `User.1`… named by default; no rename API |
+
+Consequences: *Refresh from source* builds topo footprints as protobuf objects and uses
+`create_items` / `remove_items`, not text. `kicad-cli` leaves stale `~*.lck` files, so the
+"is it open?" check can't rely on a lock file alone.
+
 ## Roadmap
 
-0. **Spike in KiCad 10** (throwaway scripts against a small test board). Confirm:
-   component classes in `get_as_string()` (static from the schematic *and* dynamic from
-   Board Setup rules?); `ParseAndCreateItemsFromString` with footprints that carry pads and nets
-   (does paste keep net names or create nets?); separate API sockets for the source and topo editors;
-   commit and undo of a large rigid move; enabling and naming user layers; how an action
-   shows messages to the user (IPC plugins have no wx).
+0. **Spike in KiCad 10**: partly done, see "Live API results" below. Still open:
+   dynamic component classes (Board Setup rules) in `get_as_string()`; separate API
+   sockets for the source and topo editors; naming user layers; Tk dialogs from an action.
 1. **Core**: an S-expression reader/writer (pure Python, no dependencies), a model
    (groups, nets, owned items, rigid transforms), extraction from board text, and
    validation. Unit-tested on fixture boards, with no KiCad needed.
