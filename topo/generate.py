@@ -24,7 +24,6 @@ DETAIL_LAYER = ("User.1", 39, "Topo.Detail")
 OBSTACLE_LAYER = ("User.2", 41, "Topo.Obstacles")
 DETAIL, OBSTACLES = DETAIL_LAYER[0], OBSTACLE_LAYER[0]
 LINE = 0.05                       # outline width for detail and obstacle graphics
-ANCHOR = 0.1                      # size of a hull pad's anchor
 STATE_VERSION = 1
 _NAMESPACE = uuidlib.UUID("6f1d7c2e-4b1a-4e0f-9d65-2f1f0c7a9e10")
 
@@ -123,38 +122,18 @@ def reference_pose(group: Group) -> Pose:
     return Pose(round(x, 4), round(y, 4), 0.0)
 
 
-def _sides(pad) -> list:
-    """The outer copper layers a hull pad goes on for this source pad."""
-    copper = pad.copper_layers
-    if pad.through:
-        return ["F.Cu", "B.Cu"]
-    return [side for side in ("F.Cu", "B.Cu") if side in copper]
+_DROPPED_PAD_FIELDS = ("at", "net", "uuid", "pinfunction", "pintype", "tstamp")
 
 
-def hull_pads(model: Model, group: Group) -> dict:
-    """(topo net, side) -> hull polygon (board coordinates) of the group's pads on it."""
-    hulls: dict = {}
-    for topo, pads in sorted(model.topo_pads(group).items()):
-        for side in ("F.Cu", "B.Cu"):
-            pts = [p for pad in pads if side in _sides(pad) for p in pad.outline]
-            if pts:
-                hulls[(topo, side)] = convex_hull(pts)
-    return hulls
-
-
-def _hull_pad(topo: str, side: str, hull, local: Pose, ids: Ids, group: str) -> list:
-    pts = local.apply_all(hull)
-    cx = sum(p[0] for p in pts) / len(pts)
-    cy = sum(p[1] for p in pts) / len(pts)
-    relative = [(x - cx, y - cy) for x, y in pts]
-    if len(relative) < 3:  # a degenerate hull: a single small pad
-        relative = [(-ANCHOR, -ANCHOR), (ANCHOR, -ANCHOR), (ANCHOR, ANCHOR), (-ANCHOR, ANCHOR)]
-    return _n("pad", topo, Sym("smd"), Sym("custom"),
-              _n("at", _r(cx), _r(cy)), _n("size", ANCHOR, ANCHOR), _n("layers", side),
-              _n("net", topo), _n("uuid", ids(group, "pad", topo, side)),
-              _n("options", _n("clearance", Sym("outline")), _n("anchor", Sym("circle"))),
-              _n("primitives", _n("gr_poly", _n("pts", *(_xy(p) for p in relative)),
-                                  _n("width", 0), _n("fill", Sym("yes")))))
+def topo_pad(pad, topo: str, local: Pose, ids: Ids, group: str) -> list:
+    """The source pad, unchanged in shape and layers, moved into the topo footprint's frame.
+    Its number is the topo net's name: with duplicate pad numbers as jumpers, KiCad treats
+    all of a topo net's pads in one footprint as connected, so routing to any one will do."""
+    x, y = local.apply(pad.center)
+    angle = pad.angle - local.inverse().angle
+    at = _n("at", _r(x), _r(y), *([_r(angle)] if angle % 360 else []))
+    kept = [item for item in pad.node[4:] if sexpr.tag(item) not in _DROPPED_PAD_FIELDS]
+    return _n("pad", topo, *pad.node[2:4], at, *kept, _n("net", topo), _n("uuid", ids(group, "pad", topo)))
 
 
 def topo_footprint(model: Model, group: Group, ids: Ids) -> list:
@@ -162,7 +141,6 @@ def topo_footprint(model: Model, group: Group, ids: Ids) -> list:
     local = pose.inverse()             # board -> footprint frame
     name = group.name
     owned_items = owned(model, group)
-    topo_nets = set(model.nets)
     count = len(group.footprints)
     node = _n("footprint", name, _n("layer", "F.Cu"), _n("uuid", ids(name, "footprint")),
               _n("at", pose.x, pose.y, 0))
@@ -177,7 +155,7 @@ def topo_footprint(model: Model, group: Group, ids: Ids) -> list:
                           "F.Fab", ids, (name, "members")))
     node.append(_n("attr", Sym("smd"), Sym("board_only"), Sym("exclude_from_pos_files"),
                    Sym("exclude_from_bom")))
-    # A topo net's front and back hull pads share a number; as jumpers they count as connected.
+    # All pads of a topo net share its name as their number; as jumpers they count as connected.
     node.append(_n("duplicate_pad_numbers_are_jumpers", Sym("yes")))
 
     for side, courtyard in (("F.Cu", "F.CrtYd"), ("B.Cu", "B.CrtYd")):
@@ -185,10 +163,11 @@ def topo_footprint(model: Model, group: Group, ids: Ids) -> list:
         if pts:
             node.append(_poly("fp", local.apply_all(convex_hull(pts)), courtyard, ids, (name, "crtyd", side)))
 
-    # Detail: the members' pads, silkscreen and fab drawings, and the owned routing.
+    # Detail: the members' other pads, silkscreen and fab drawings, and the owned routing.
     for fp in group.footprints:
         for pad in fp.pads:
-            node.append(_poly("fp", local.apply_all(pad.outline), DETAIL, ids, (name, "detail")))
+            if pad.net not in model.net_of:
+                node.append(_poly("fp", local.apply_all(pad.outline), DETAIL, ids, (name, "detail")))
         for shape in fp.shapes:
             if shape.layer.split(".")[-1] in ("SilkS", "Fab"):
                 node.extend(_shape_graphics("fp", shape, local, DETAIL, ids, (name, "detail")))
@@ -210,8 +189,9 @@ def topo_footprint(model: Model, group: Group, ids: Ids) -> list:
                 radius = max(pad.size) / 2 if pad.kind == "thru_hole" else pad.drill / 2
                 node.append(_circle("fp", local.apply(pad.center), radius, OBSTACLES, ids, (name, "obstacle")))
 
-    for (topo, side), hull in hull_pads(model, group).items():
-        node.append(_hull_pad(topo, side, hull, local, ids, name))
+    for topo, pads in sorted(model.topo_pads(group).items()):
+        for pad in pads:
+            node.append(topo_pad(pad, topo, local, ids, name))
     node.append(_n("embedded_fonts", Sym("no")))
     return node
 

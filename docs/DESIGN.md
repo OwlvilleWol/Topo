@@ -90,14 +90,14 @@ Each group gets **one footprint**, embedded in the board (no library), with:
 - **Reference** `Topo_<G>`. Hidden fields hold the class name, `P_ref` and the member UUIDs.
 - **Courtyard**: the union of the members' courtyards (convex hull in v1) on F/B.CrtYd,
   so courtyard DRC works between groups.
-- **One pad per topo net per side**: the bounding polygon (convex hull) of all the
-  group's pads on that topo net, as a custom-shape SMD pad. Its net is the topo net (one
-  net per `Topo_<N>`, named like the class). Through-hole pads count towards both outer
-  sides, so a group with TH pads on a topo net gets a hull pad on F.Cu *and* B.Cu. Pad
-  number = the topo net name. All pads on other nets are left out.
-  This deliberately hides how a net is routed inside the group. If that matters, the
-  user should split the group. (An option to keep the real pads may come later.)
-- **Detail** (`Topo.Detail` user layer, non-blocking graphics): the members' pads,
+- **Topo-net pads, as they are**: every member pad whose net is in a topo net class is
+  copied with its own shape, layers and drill, at its real position. Its net becomes the
+  topo net (one net per `Topo_<N>`, named like the class), and its number becomes the
+  topo net name. The footprint has `duplicate_pad_numbers_are_jumpers`, so KiCad treats
+  all of a topo net's pads in one group as connected. Routing to any one of them
+  completes that group's connection, and the ratsnest shows one line per topo net between groups.
+  All pads on other nets are left out.
+- **Detail** (`Topo.Detail` user layer, non-blocking graphics): the members' other pads,
   silkscreen and fab outlines, and the owned tracks.
 - **Obstacles** (`Topo.Obstacles` user layer, non-blocking graphics): the group's vias and
   through holes on nets that aren't topo nets. They show where routing through the group
@@ -158,13 +158,14 @@ closed. *(Decide this in the spike.)*
 3. **Apply topo**: rigid moves and guides into the live source board, as one commit.
 4. **Refresh from source**: rebuild topo footprint contents (live in the topo board).
    Whole-group move detection. Conflicts.
-5. Later: flips, helpers to create the classes, an option for real pads instead of hulls,
-   concave hulls.
+5. Later: flips, helpers to create the classes, concave courtyard hulls.
 
 ## Decisions
 
-1. **Pads**: one convex-hull pad per topo net per side per group (2026-12-05). Real pads
-   may come later as an option.
+1. **Pads**: the original topo-net pads, renumbered to the topo net and joined as
+   jumpers (2026-12-05). This replaced an earlier choice of one convex-hull pad per topo net:
+   a test on a large board showed hulls of interleaved topo nets overlapping, which DRC
+   reported as shorts, while real pads never overlap.
 2. **Obstacles** (parts outside the groups, unowned routing, and non-topo vias and holes inside groups):
    non-blocking graphics on `Topo.Obstacles`, not locked footprints (2026-12-05).
 3. **File names**: `Topo/<name>-topo.kicad_pcb` with its own `.kicad_pro`.

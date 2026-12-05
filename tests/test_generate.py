@@ -33,20 +33,19 @@ def test_one_footprint_per_group(topo_board):
     assert mcu.pose.x == pytest.approx(15) and mcu.pose.angle == 0
 
 
-def test_hull_pads_carry_the_topo_net(topo_board):
-    pads = {fp.reference: sorted((p.net, tuple(p.copper_layers)) for p in fp.pads) for fp in topo_board.footprints}
-    assert pads["Topo_MCU"] == [("Topo_BUS", ("F.Cu",))]                       # SMD pads: front only
-    assert pads["Topo_CONN"] == [("Topo_BUS", ("B.Cu",)), ("Topo_BUS", ("F.Cu",))]  # TH: both sides
+def test_topo_pads_keep_the_source_shapes(topo_board):
+    pads = {fp.reference: fp.pads for fp in topo_board.footprints}
+    mcu = sorted(pads["Topo_MCU"], key=lambda p: p.center[1])
+    assert [(p.number, p.net, p.shape, p.size) for p in mcu] == [
+        ("Topo_BUS", "Topo_BUS", "rect", (0.6, 0.4)), ("Topo_BUS", "Topo_BUS", "rect", (0.6, 0.4))]
+    assert [p.center for p in mcu] == [pytest.approx((16.2, 19.4)), pytest.approx((16.2, 20.6))]
+    conn = pads["Topo_CONN"]
+    assert {p.kind for p in conn} == {"thru_hole"} and all(p.drill == 1 for p in conn)
     assert topo_board.nets() == {"Topo_BUS"}
 
 
-def test_hull_pad_covers_the_source_pads(topo_board):
-    mcu = next(fp for fp in topo_board.footprints if fp.reference == "Topo_MCU")
-    xs = [p[0] for p in mcu.pads[0].outline]
-    ys = [p[1] for p in mcu.pads[0].outline]
-    # U1 pads 1 and 2 span x 15.9..16.5, y 19.2..20.8 on the source board
-    assert min(xs) <= 15.9 + 1e-6 and max(xs) >= 16.5 - 1e-6
-    assert min(ys) <= 19.2 + 1e-6 and max(ys) >= 20.8 - 1e-6
+def test_jumper_flag(files):
+    assert files["two_groups-topo.kicad_pcb"].count("(duplicate_pad_numbers_are_jumpers yes)") == 2
 
 
 def test_layers_detail_obstacles_and_outline(files, topo_board):
