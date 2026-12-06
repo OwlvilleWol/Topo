@@ -50,14 +50,135 @@ def _root():
     return root
 
 
+# --- where to show: over the KiCad window the action came from, on its display ---------------
+# Tk only knows the main screen's size, so with several displays its windows would always open
+# on the main one. Rectangles are (left, top, width, height) in screen points, measured from the
+# main display's top left corner, y down: what macOS's window server and Tk's geometry both use.
+
+_where: tuple | None = None     # (window, display) of the editor the action came from; () if unknown
+
+
+def _mac_front_window() -> tuple | None:
+    """The frontmost normal window of another process (the KiCad editor that started the
+    plugin) and the display it is mostly on. Reading window bounds needs no permission."""
+    import ctypes
+
+    class Rect(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double),
+                    ("w", ctypes.c_double), ("h", ctypes.c_double)]
+
+    class Point(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+    cg = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    cf = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    cg.CGWindowListCopyWindowInfo.restype = ctypes.c_void_p
+    cg.CGWindowListCopyWindowInfo.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+    cg.CGRectMakeWithDictionaryRepresentation.argtypes = [ctypes.c_void_p, ctypes.POINTER(Rect)]
+    cg.CGGetDisplaysWithPoint.argtypes = [Point, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32),
+                                          ctypes.POINTER(ctypes.c_uint32)]
+    cg.CGDisplayBounds.restype = Rect
+    cg.CGDisplayBounds.argtypes = [ctypes.c_uint32]
+    cf.CFArrayGetCount.restype = ctypes.c_long
+    cf.CFArrayGetCount.argtypes = [ctypes.c_void_p]
+    cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+    cf.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+    cf.CFDictionaryGetValue.restype = ctypes.c_void_p
+    cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    cf.CFNumberGetValue.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    cf.CFRelease.argtypes = [ctypes.c_void_p]
+    key = lambda name: ctypes.c_void_p.in_dll(cg, name).value
+
+    def number(item, name):
+        value, ref = ctypes.c_int64(), cf.CFDictionaryGetValue(item, key(name))
+        return value.value if ref and cf.CFNumberGetValue(ref, 4, ctypes.byref(value)) else None  # SInt64
+
+    windows = cg.CGWindowListCopyWindowInfo(1 | 16, 0)   # on screen only, no desktop; front first
+    if not windows:
+        return None
+    try:
+        for i in range(cf.CFArrayGetCount(windows)):
+            item = cf.CFArrayGetValueAtIndex(windows, i)
+            if number(item, "kCGWindowLayer") != 0 or number(item, "kCGWindowOwnerPID") == os.getpid():
+                continue
+            bounds, rect = cf.CFDictionaryGetValue(item, key("kCGWindowBounds")), Rect()
+            if not bounds or not cg.CGRectMakeWithDictionaryRepresentation(bounds, ctypes.byref(rect)):
+                continue
+            if rect.w < 200 or rect.h < 150:     # a palette or a tooltip, not an editor
+                continue
+            display, count = ctypes.c_uint32(), ctypes.c_uint32()
+            middle = Point(rect.x + rect.w / 2, rect.y + rect.h / 2)
+            if cg.CGGetDisplaysWithPoint(middle, 1, ctypes.byref(display), ctypes.byref(count)) or not count.value:
+                return None
+            screen = cg.CGDisplayBounds(display.value)
+            return (rect.x, rect.y, rect.w, rect.h), (screen.x, screen.y, screen.w, screen.h)
+    finally:
+        cf.CFRelease(windows)
+    return None
+
+
+def _windows_front_window() -> tuple | None:
+    """The foreground window (KiCad's, when it started the plugin) and its monitor's work area."""
+    import ctypes
+    from ctypes import wintypes
+
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.MonitorFromWindow.restype = wintypes.HANDLE
+    user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    window, rect = user32.GetForegroundWindow(), wintypes.RECT()
+    if not window or not user32.GetWindowRect(window, ctypes.byref(rect)):
+        return None
+    info = MonitorInfo(cbSize=ctypes.sizeof(MonitorInfo))
+    if not user32.GetMonitorInfoW(user32.MonitorFromWindow(window, 2), ctypes.byref(info)):  # nearest
+        return None
+    work = info.rcWork
+    return ((rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top),
+            (work.left, work.top, work.right - work.left, work.bottom - work.top))
+
+
+def remember_placement() -> None:
+    """Note the KiCad window the action came from, before the action can open or raise
+    another one (an export may open the topo board in a new editor). Topo's windows for the
+    rest of the action show over it."""
+    global _where
+    if _where is not None:
+        return
+    try:
+        _where = (_mac_front_window() if sys.platform == "darwin"
+                  else _windows_front_window() if sys.platform == "win32" else None) or ()
+    except Exception:       # never let this stop the action; worst case is the main screen
+        _where = ()
+
+
+def _placement(window) -> tuple:
+    """(the KiCad window, its display) to place Topo's windows on, or the main screen."""
+    remember_placement()
+    screen = (0, 0, window.winfo_screenwidth(), window.winfo_screenheight())
+    return _where or (screen, screen)
+
+
+def _fit(x: float, y: float, width: int, height: int, display: tuple) -> str:
+    """Tk geometry for a width x height window at (x, y), kept on the display."""
+    left, top, display_width, display_height = display
+    x = min(max(x, left), left + display_width - width)
+    y = min(max(y, top), top + display_height - height)
+    return f"+{round(x)}+{round(y)}"
+
+
 def _center(window) -> None:
-    """Place the window in the middle of the screen. Tk's stock message boxes sit relative to
-    their (hidden) parent at the top left corner, half off screen on macOS, so Topo draws its own."""
+    """Place the window over the middle of the KiCad window, a third of the way down. Tk's stock
+    message boxes sit relative to their (hidden) parent at the top left corner, half off screen
+    on macOS, so Topo draws its own."""
     window.update_idletasks()
     width, height = window.winfo_reqwidth(), window.winfo_reqheight()
-    x = max(0, (window.winfo_screenwidth() - width) // 2)
-    y = max(0, (window.winfo_screenheight() - height) // 3)
-    window.geometry(f"+{x}+{y}")
+    (left, top, area_width, area_height), display = _placement(window)
+    window.geometry(_fit(left + (area_width - width) / 2, top + (area_height - height) / 3,
+                         width, height, display))
 
 
 def _activate_app() -> None:
@@ -153,7 +274,7 @@ def show(title: str, text: str, error: bool = False) -> None:
 
 
 def notify(title: str, text: str, details: str = "", seconds: float = 3.0) -> None:
-    """A short message near the bottom of the screen that fades by itself (KiCad's API can't
+    """A short message near the bottom of the KiCad window that fades by itself (KiCad's API can't
     write to its status bar). With details, it stays longer and a click opens them."""
     print(text)
     if tk is None:
@@ -198,7 +319,8 @@ def notify(title: str, text: str, details: str = "", seconds: float = 3.0) -> No
 
     root.update_idletasks()
     width, height = root.winfo_reqwidth(), root.winfo_reqheight()
-    root.geometry(f"+{(root.winfo_screenwidth() - width) // 2}+{root.winfo_screenheight() - height - 110}")
+    (left, top, area_width, area_height), display = _placement(root)
+    root.geometry(_fit(left + (area_width - width) / 2, top + area_height - height - 80, width, height, display))
     root.deiconify()
     root.after(int(seconds * 1000), fade)
     root.mainloop()

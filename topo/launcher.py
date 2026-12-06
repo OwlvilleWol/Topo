@@ -512,6 +512,7 @@ def launch(root: Path, command: str = "export") -> int:
     from . import dialog
 
     source = None
+    dialog.remember_placement()     # the editor in front now is the one the action came from
     try:
         board = KiCad().get_board()
         source = source_path(board)
