@@ -29,6 +29,7 @@ from .model import WARNING, Issue, Model
 class Refresh:
     files: dict                                   # file name -> text
     notes: list = field(default_factory=list)     # Issue
+    project_changed: bool = False                 # net classes, colors or patterns differ
 
 
 def _generated(node) -> bool:
@@ -45,7 +46,9 @@ def _generated(node) -> bool:
 
 
 def refresh(model: Model, source_project: dict, source_name: str, old_text: str,
-            old_project: dict, state: dict) -> Refresh:
+            old_project: dict, state: dict, old_local: dict | None = None) -> Refresh:
+    """old_local: the topo board's .kicad_prl, if any. The first update that brings net
+    colors also turns on showing them there."""
     old = boardmod.parse(old_text)
     footprints = topo_footprints(old)
     recorded = state.get("groups", {})
@@ -92,7 +95,8 @@ def refresh(model: Model, source_project: dict, source_name: str, old_text: str,
 
     stem = f"{source_name}-topo"
     project = dict(old_project)
-    fresh = generate.project(model, source_project, f"{stem}.kicad_pro")
+    previous_colors = generate.class_colors(old_project)
+    fresh = generate.project(model, source_project, f"{stem}.kicad_pro", previous_colors)
     project["net_settings"] = fresh["net_settings"]        # bus widths follow the source
     project.setdefault("meta", fresh["meta"])
     new_state = generate.state(model, source_name, info["mirrored"], refs,
@@ -100,6 +104,9 @@ def refresh(model: Model, source_project: dict, source_name: str, old_text: str,
     for key in ("guide_layers", "guides"):
         if key in state:
             new_state[key] = state[key]
-    return Refresh({f"{stem}.kicad_pcb": text,
-                    f"{stem}.kicad_pro": json.dumps(project, indent=2) + "\n",
-                    "topo-state.json": json.dumps(new_state, indent=2) + "\n"}, notes)
+    files = {f"{stem}.kicad_pcb": text,
+             f"{stem}.kicad_pro": json.dumps(project, indent=2) + "\n",
+             "topo-state.json": json.dumps(new_state, indent=2) + "\n"}
+    if not previous_colors and model.nets:
+        files[f"{stem}.kicad_prl"] = json.dumps(generate.local_settings(stem, old_local), indent=2) + "\n"
+    return Refresh(files, notes, generate.settings_key(project) != generate.settings_key(old_project))

@@ -74,6 +74,16 @@ the connection sends an empty one, which any KiCad accepts. Dead sockets fail at
 - Export: `save()` (so unsaved topo edits are kept and backed up), rewrite the file,
   `revert()` (reload from disk). Checked live: 0.02 s and 0.18 s, no dialogs, and an edit
   made only on disk shows up after the reload.
+- `revert()` reloads the board but **not the project**: the editor keeps its old net classes
+  in memory and writes them back on its next save. `SetNetClasses` can't fix that in
+  10.0.6 (it ignores the color and strips the widths, clearance and via sizes), and the
+  API has nothing for net class patterns. `common.Control.quit` answers OK but closes
+  nothing. So when an update changes the topo project (`settings_key`: each class's widths,
+  vias and color, and the patterns), Export saves the board, ends that editor (SIGTERM:
+  KiCad writes nothing then; Topo removes its lock files and socket), writes the files and
+  opens the board again (0.5 s in all). It only does that for a standalone PCB editor
+  (`api-<pid>.sock` whose process is pcbnew), never a KiCad project manager; otherwise it
+  asks for the board to be closed. The prompt says beforehand which of the two happens.
 - Import: `save()`, so it uses what the topo editor shows.
 - Export with no editor on the topo board: start a new one with `get_kicad_binary_path("pcbnew")`
   (on macOS through `open -n -a pcbnew.app`, so it comes to the front), detached from the
@@ -207,6 +217,16 @@ of the mirrored ones and a geometry signature of each side's own outline at the 
   Changed only in the source → kept. Mirrored cut-outs are never sent back.
 - Export update: changed in the topo board (or on both sides) → the topo board's is kept;
   otherwise it is copied from the source again.
+
+## Net colors
+
+Each topo net class gets its own board color (`pcb_color`) from a 20-color palette of
+distinct hues (then golden-angle hues), so routing of different topo nets is easy to tell
+apart. The Default class keeps the layer colors. Updates keep each net's color, including
+one the user picked in Board Setup, and give new nets colors not in use. A new topo board's
+`.kicad_prl` shows net colors on the copper (`net_color_mode` 2: in the file 0 is off, 1
+ratsnest, 2 all; the API's enum is shifted by one). The first update that brings colors to
+an older topo board turns that on too; later updates leave the user's choice alone.
 
 ## Export as an update
 

@@ -25,10 +25,12 @@ class Result:
     model: model.Model | None = None
     updated: bool = False                           # an existing topo board was refreshed
     backup: Path | None = None                      # where the replaced files were copied
+    project_changed: bool = False                   # an update changed the topo project file
+    files: dict = field(default_factory=dict)       # what was (or, with write=False, would be) written
 
     @property
     def ok(self) -> bool:
-        return bool(self.written)
+        return bool(self.written or self.files)
 
     def report(self) -> str:
         lines = [str(issue) for issue in self.issues]
@@ -96,13 +98,13 @@ def backup(paths, folder: Path) -> Path | None:
 
 def build_topo(source_pcb: Path, board_text: str | None = None,
                netclass_map: Mapping[str, list] | None = None, force: bool = False,
-               update: bool = False, open_ok: bool = False) -> Result:
+               update: bool = False, open_ok: bool = False, write: bool = True) -> Result:
     """Write the topo board. When it exists already: update=True refreshes it from the
     source and keeps the topo placement and routing (refresh.py); force=True writes a new
     one over it; otherwise nothing is written. board_text and netclass_map come from the
     live board when given; otherwise the saved .kicad_pcb and its .kicad_pro are used.
     open_ok: the topo board may be open in KiCad, because the caller saved it and reloads
-    it afterwards (launcher.export_topo)."""
+    it afterwards (launcher.export_topo). write=False only works out the files (result.files)."""
     from . import refresh
 
     source_pcb = Path(source_pcb)
@@ -132,14 +134,23 @@ def build_topo(source_pcb: Path, board_text: str | None = None,
                        if old_project_path.exists() else {})
         state_file = state_path(source_pcb)
         state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
+        local_path = target.with_suffix(".kicad_prl")
+        try:
+            old_local = json.loads(local_path.read_text(encoding="utf-8")) if local_path.exists() else None
+        except ValueError:
+            old_local = None
         refreshed = refresh.refresh(topo, project, source_pcb.stem, target.read_text(encoding="utf-8"),
-                                    old_project, state)
+                                    old_project, state, old_local)
         files = refreshed.files
         result.issues.extend(refreshed.notes)
         result.updated = True
+        result.project_changed = refreshed.project_changed
     else:
         files = generate.generate(topo, project, source_pcb.stem)
 
+    result.files = files
+    if not write:
+        return result
     folder.mkdir(exist_ok=True)
     if exists:
         result.backup = backup([folder / name for name in files], folder)

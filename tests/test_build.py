@@ -2,6 +2,8 @@
 import shutil
 from pathlib import Path
 
+import json
+
 import pytest
 
 from topo import cli
@@ -22,7 +24,7 @@ def test_build_writes_the_topo_folder(source):
     assert result.ok, result.report()
     folder = source.parent / "Topo"
     assert sorted(p.name for p in folder.iterdir()) == [
-        "topo-state.json", "two_groups-topo.kicad_pcb", "two_groups-topo.kicad_pro"]
+        "topo-state.json", "two_groups-topo.kicad_pcb", "two_groups-topo.kicad_prl", "two_groups-topo.kicad_pro"]
 
 
 def test_existing_topo_board_is_kept(source):
@@ -142,3 +144,43 @@ def test_no_running_kicad_means_no_open_board(tmp_path, monkeypatch):
     (tmp_path / "api-1.sock").write_text("")        # stale: nothing listens there
     pytest.importorskip("kipy")
     assert live.find_open_board(tmp_path / "x.kicad_pcb") is None
+
+
+def _topo_project(source):
+    return topo_board_path(source).with_suffix(".kicad_pro")
+
+
+def test_update_keeps_net_colors_and_reports_project_changes(source):
+    build_topo(source)
+    pro = _topo_project(source)
+    first = json.loads(pro.read_text())
+    again = build_topo(source, update=True)
+    assert again.ok and not again.project_changed
+    assert json.loads(pro.read_text())["net_settings"] == first["net_settings"]
+    # a color picked in the topo board survives
+    first["net_settings"]["classes"][1]["pcb_color"] = "rgba(1, 2, 3, 1.000)"
+    pro.write_text(json.dumps(first))
+    kept = build_topo(source, update=True)
+    assert not kept.project_changed
+    assert json.loads(pro.read_text())["net_settings"]["classes"][1]["pcb_color"] == "rgba(1, 2, 3, 1.000)"
+
+
+def test_first_update_with_colors_turns_them_on(source):
+    build_topo(source)
+    pro, prl = _topo_project(source), topo_board_path(source).with_suffix(".kicad_prl")
+    old = json.loads(pro.read_text())
+    for entry in old["net_settings"]["classes"]:
+        entry["pcb_color"] = "rgba(0, 0, 0, 0.000)"          # a topo board from before colors
+    pro.write_text(json.dumps(old))
+    prl.write_text(json.dumps({"board": {"net_color_mode": 1, "active_layer": 31}, "meta": {"version": 5}}))
+    result = build_topo(source, update=True, write=False)
+    assert result.project_changed and not result.written
+    assert json.loads(pro.read_text()) == old                 # write=False wrote nothing
+    build_topo(source, update=True)
+    local = json.loads(prl.read_text())
+    assert local["board"] == {"net_color_mode": 2, "active_layer": 31}
+    # later updates leave the user's display choice alone
+    local["board"]["net_color_mode"] = 1
+    prl.write_text(json.dumps(local))
+    build_topo(source, update=True)
+    assert json.loads(prl.read_text())["board"]["net_color_mode"] == 1

@@ -19,7 +19,8 @@ tests/          pytest
 - **Topo: Assign net group**: put the nets of the selected items in a topo net group (`Topo/topo-nets.json`).
 - **Topo: Export to topo board**: write `Topo/<board>-topo.kicad_pcb`, or update it (keeps
   the topo placement and routing). If the topo board is open in KiCad, it is saved first
-  and reloaded afterwards; otherwise it opens in a new PCB editor.
+  and reloaded afterwards (or closed and reopened when its net classes change); otherwise it
+  opens in a new PCB editor. Each topo net has its own color.
 - **Topo: Import from topo board**: move the groups to match the topo board (saved first if
   it is open), copy its
   outline, and draw its routing on guide layers. One Ctrl+Z undoes it.

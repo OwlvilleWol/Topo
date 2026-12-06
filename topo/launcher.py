@@ -40,19 +40,41 @@ def _log(source: Path, command: str, text: str) -> None:
 # --- export -----------------------------------------------------------------------------
 
 def export_topo(board) -> tuple:
-    """Write the topo board, or, when it exists and the user agrees, update it. When the topo
-    board is open in KiCad, it is saved first (so its unsaved edits are kept) and reloaded
-    after the update; otherwise it is opened in a new PCB editor."""
+    """Write the topo board, or, when it exists and the user agrees, update it, then show it.
+
+    When the topo board is open in KiCad it is saved first, so its unsaved edits are kept.
+    If only the board changes, its editor reloads it. If the topo project changes too (net
+    classes, colors), KiCad would keep its old copy in memory and write it back later, so
+    Topo closes that editor (a standalone PCB editor only) and opens the board again. When
+    the topo board isn't open, it is opened in a new PCB editor."""
     from . import dialog
     from .build import build_topo, is_open, topo_board_path
-    from .live import find_open_board, open_in_new_editor
+    from .live import close_editor, find_open_editor, open_in_new_editor, standalone_pid
 
     source = source_path(board)
     target = topo_board_path(source)
+    text, netclass_map = board.get_as_string(), live_netclasses(board)
     update = target.exists()
-    live = find_open_board(target) if update else None
+    found = find_open_editor(target) if update else None
+    live, socket = found if found else (None, None)
+
+    def run(write: bool):
+        return build_topo(source, text, netclass_map, update=update, open_ok=live is not None, write=write)
+
+    cannot_restart = ("The update changes the topo board's net classes, which KiCad only reads when it opens a "
+                      "board, and Topo can only close a topo board that is open in a PCB editor of its own. "
+                      "Save and close the topo board, then export again.")
+    restart = False
     if live is not None:
-        editor = "It is open in KiCad: Topo saves it first and reloads it when done."
+        preview = run(write=False)
+        if not preview.ok:
+            return False, preview.report()
+        restart = preview.project_changed
+        if restart and standalone_pid(socket) is None:
+            return False, cannot_restart
+        editor = ("It is open in KiCad, and its net classes change too: Topo saves it, closes that editor and "
+                  "opens the board again." if restart else
+                  "It is open in KiCad: Topo saves it first and reloads it when done.")
     elif update and is_open(target):
         editor = "It looks open in KiCad, but Topo cannot reach that editor: save and close it first."
     else:
@@ -60,42 +82,55 @@ def export_topo(board) -> tuple:
     if update and not dialog.ask_yes_no(TITLE, (
             f"The topo board already exists ({target.parent.name}/{target.name}).\n\n"
             "Update it from this board?\n"
-            "- Kept: the topo footprints' placement, all topo routing, and anything else added there.\n"
+            "- Kept: the topo footprints' placement, all topo routing, net colors, and anything else added there.\n"
             "- Rebuilt: what is inside each group, the obstacles, the footprint cut-outs and the topo net classes.\n"
             "- The current files are backed up in Topo/backups first."
             + (f"\n\n{editor}" if editor else ""))):
         return True, ""
+
+    notes = []
     if live is not None:
         live.save()
-    result = build_topo(source, board.get_as_string(), live_netclasses(board), update=update,
-                        open_ok=live is not None)
+        if not restart and run(write=False).project_changed:   # its unsaved edits changed the picture
+            restart = True
+            if standalone_pid(socket) is None:
+                return False, cannot_restart
+        if restart:
+            close_editor(standalone_pid(socket), socket, target)
+    result = run(write=True)
     if not result.ok:
+        if restart:
+            open_in_new_editor(target, _pcbnew(board))       # give back the board that was closed
         return False, result.report()
     pcb = next(path for path in result.written if path.suffix == ".kicad_pcb")
     summary = (f"Topo board {'updated' if result.updated else 'written'}: {pcb.parent.name}/{pcb.name} "
                f"({len(result.model.groups)} groups, {len(result.model.nets)} nets)")
-    report = result.report()
     notable = any(issue.level != "error" for issue in result.issues)
-    if live is not None:
+    if live is not None and not restart:
         try:
             live.revert()
-            report += f"\nReloaded {pcb.name} in its editor."
+            notes.append(f"Reloaded {pcb.name} in its editor.")
         except Exception as error:
-            report += f"\nCould not reload {pcb.name} in its editor ({error}): reopen it from File > Open Recent."
+            notes.append(f"Could not reload {pcb.name} in its editor ({error}): close it without saving "
+                         "and open it again.")
             summary += "; reopen it to see the update"
             notable = True
     else:
         try:
-            from kipy import KiCad
-            open_in_new_editor(pcb, KiCad.from_client(board._kicad).get_kicad_binary_path("pcbnew"))
-            report += f"\nOpened {pcb.name} in a new PCB editor."
+            open_in_new_editor(pcb, _pcbnew(board))
+            notes.append(f"{'Closed and reopened' if restart else 'Opened'} {pcb.name} in a PCB editor.")
         except Exception as error:
-            report += f"\nCould not open {pcb.name} in a new PCB editor ({error}): open it from File > Open."
+            notes.append(f"Could not open {pcb.name} in a PCB editor ({error}): open it from File > Open.")
             notable = True
     warnings = sum(issue.level != "error" for issue in result.issues)
     if warnings:
         summary += f", {warnings} warning{'s' if warnings != 1 else ''}"
-    return True, report, summary, notable
+    return True, "\n".join([result.report(), *notes]), summary, notable
+
+
+def _pcbnew(board) -> str:
+    from kipy import KiCad
+    return KiCad.from_client(board._kicad).get_kicad_binary_path("pcbnew")
 
 
 # --- import --------------------------------------------------------------------------

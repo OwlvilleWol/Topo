@@ -304,8 +304,86 @@ def bus_width(lines: int, width: float, clearance: float) -> float:
     return round(lines * width + max(0, lines - 1) * clearance, 4)
 
 
-def project(model: Model, source_project: dict, filename: str) -> dict:
-    """The topo .kicad_pro: one net class per topo net, as wide as its bus."""
+# --- net colors -------------------------------------------------------------------------
+
+# Distinct colors that read on KiCad's dark and light backgrounds (after Sasha Trubetskoy's
+# "20 simple, distinct colors"), most distinct first.
+PALETTE = [(230, 25, 75), (60, 180, 75), (255, 225, 25), (0, 130, 200), (245, 130, 48),
+           (145, 30, 180), (70, 240, 240), (240, 50, 230), (210, 245, 60), (250, 190, 212),
+           (0, 128, 128), (220, 190, 255), (170, 110, 40), (255, 250, 200), (128, 0, 0),
+           (170, 255, 195), (128, 128, 0), (255, 215, 180), (0, 0, 128), (128, 128, 128)]
+NO_COLOR = "rgba(0, 0, 0, 0.000)"     # KiCad's "use the layer color"
+NET_COLORS_ALL = 2                    # .kicad_prl board.net_color_mode: 0 off, 1 ratsnest, 2 all
+
+
+def color_text(rgb) -> str:
+    return "rgba({}, {}, {}, 1.000)".format(*rgb)
+
+
+def parse_color(text) -> tuple | None:
+    """(r, g, b, alpha) from KiCad's "rgba(r, g, b, a)" or "rgb(r, g, b)"; None if unset."""
+    if not isinstance(text, str) or "(" not in text:
+        return None
+    try:
+        values = [float(v) for v in text[text.index("(") + 1:text.rindex(")")].split(",")]
+    except ValueError:
+        return None
+    if len(values) == 3:
+        values.append(1.0)
+    if len(values) != 4 or values[3] == 0:
+        return None
+    return (round(values[0]), round(values[1]), round(values[2]), round(values[3], 3))
+
+
+def _spare_color(index: int) -> tuple:
+    """Past the palette: hues a golden angle apart."""
+    import colorsys
+    r, g, b = colorsys.hsv_to_rgb((index * 0.618034) % 1.0, 0.75, 0.95)
+    return round(r * 255), round(g * 255), round(b * 255)
+
+
+def class_colors(project_json: dict | None) -> dict:
+    """class name -> its board color text, for the classes that have one."""
+    classes = ((project_json or {}).get("net_settings") or {}).get("classes") or []
+    return {c["name"]: c["pcb_color"] for c in classes if parse_color(c.get("pcb_color"))}
+
+
+def net_colors(names, previous: dict | None = None) -> dict:
+    """A color for each topo net: the one it had (also when the user picked it), else the
+    first palette color no other topo net has."""
+    previous = previous or {}
+    colors = {name: previous[name] for name in names if name in previous}
+    used = {parse_color(text)[:3] for text in colors.values()}
+    spare = (rgb for rgb in PALETTE + [_spare_color(i) for i in range(len(names))] if rgb not in used)
+    for name in sorted(names):
+        if name not in colors:
+            colors[name] = color_text(next(spare))
+    return colors
+
+
+def settings_key(project_json: dict | None) -> tuple:
+    """What a topo update may change in the project, normalized: KiCad rewrites the file in
+    its own way, so the text can't be compared."""
+    settings = (project_json or {}).get("net_settings") or {}
+    classes = tuple(sorted(
+        (c.get("name"), *(round(c[k], 6) if isinstance(c.get(k), (int, float)) else None
+                          for k in ("track_width", "clearance", "via_diameter", "via_drill")),
+         parse_color(c.get("pcb_color")))
+        for c in settings.get("classes") or []))
+    patterns = tuple(sorted((p.get("netclass"), p.get("pattern")) for p in settings.get("netclass_patterns") or []))
+    return classes, patterns
+
+
+def local_settings(stem: str, previous: dict | None = None) -> dict:
+    """The .kicad_prl with net colors shown on the copper (Appearance > Nets > Net colors: All)."""
+    settings = json.loads(json.dumps(previous)) if previous else {"meta": {"filename": f"{stem}.kicad_prl", "version": 5}}
+    settings.setdefault("board", {})["net_color_mode"] = NET_COLORS_ALL
+    return settings
+
+
+def project(model: Model, source_project: dict, filename: str, previous_colors: dict | None = None) -> dict:
+    """The topo .kicad_pro: one net class per topo net, as wide as its bus, each in its own
+    color. previous_colors: class name -> color, kept from the topo project being updated."""
     found = project_classes(source_project)
     default = found.get("Default")
     entries = [{"name": "Default", "clearance": default.clearance if default else 0.2,
@@ -313,6 +391,7 @@ def project(model: Model, source_project: dict, filename: str) -> dict:
                 "via_diameter": default.via_diameter if default else 0.6,
                 "via_drill": default.via_drill if default else 0.3, "priority": 2147483647}]
     patterns = []
+    colors = net_colors(list(model.nets), previous_colors)
     for priority, (name, net) in enumerate(sorted(model.nets.items())):
         source = found.get(name) or default
         width = source.track_width if source else 0.2
@@ -320,7 +399,8 @@ def project(model: Model, source_project: dict, filename: str) -> dict:
         entries.append({"name": name, "clearance": clearance,
                         "track_width": bus_width(len(net.nets), width, clearance),
                         "via_diameter": source.via_diameter if source else 0.6,
-                        "via_drill": source.via_drill if source else 0.3, "priority": priority})
+                        "via_drill": source.via_drill if source else 0.3, "priority": priority,
+                        "pcb_color": colors[name]})
         patterns.append({"netclass": name, "pattern": name})
     result = {"meta": {"filename": filename, "version": 3},
               "net_settings": {"classes": entries, "meta": {"version": 4},
@@ -358,4 +438,5 @@ def generate(model: Model, source_project: dict, source_name: str) -> dict:
     text = board_text(model, ids, info=info)
     return {f"{stem}.kicad_pcb": text,
             f"{stem}.kicad_pro": json.dumps(project(model, source_project, f"{stem}.kicad_pro"), indent=2) + "\n",
+            f"{stem}.kicad_prl": json.dumps(local_settings(stem), indent=2) + "\n",
             "topo-state.json": json.dumps(state(model, source_name, info["mirrored"]), indent=2) + "\n"}

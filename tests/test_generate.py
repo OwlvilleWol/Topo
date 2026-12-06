@@ -24,7 +24,29 @@ def topo_board(files):
 
 
 def test_file_names(files):
-    assert set(files) == {"two_groups-topo.kicad_pcb", "two_groups-topo.kicad_pro", "topo-state.json"}
+    assert set(files) == {"two_groups-topo.kicad_pcb", "two_groups-topo.kicad_pro", "two_groups-topo.kicad_prl",
+                          "topo-state.json"}
+
+
+def test_each_topo_net_has_its_own_color(files):
+    project = json.loads(files["two_groups-topo.kicad_pro"])
+    colors = {c["name"]: c.get("pcb_color") for c in project["net_settings"]["classes"]}
+    topo = {name: color for name, color in colors.items() if name != "Default"}
+    assert topo and all(generate.parse_color(c) for c in topo.values())
+    assert len(set(topo.values())) == len(topo)
+    assert "pcb_color" not in project["net_settings"]["classes"][0]       # Default keeps the layer colors
+    local = json.loads(files["two_groups-topo.kicad_prl"])
+    assert local["board"]["net_color_mode"] == generate.NET_COLORS_ALL
+
+
+def test_net_colors_are_kept_and_never_repeated():
+    mine = generate.color_text((1, 2, 3))
+    first = generate.color_text(generate.PALETTE[0])
+    colors = generate.net_colors(["A", "B", "C"], {"B": first, "C": mine})
+    assert colors["B"] == first and colors["C"] == mine
+    assert colors["A"] == generate.color_text(generate.PALETTE[1])
+    many = generate.net_colors([f"N{i}" for i in range(30)])
+    assert len(set(many.values())) == 30
 
 
 def test_one_footprint_per_group(topo_board):
