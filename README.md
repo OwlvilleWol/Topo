@@ -1,9 +1,125 @@
 # Topo
 
-Layout topology planning for KiCad 10 boards. Topo is an IPC API plugin: it runs
-beside KiCad and talks to the open board through `kicad-python`.
+Plan the layout topology of a KiCad 10 board before you route it.
 
-## Layout
+Topo turns each functional block of your board (a regulator with its parts, the MCU and its
+decoupling, a connector) into a single footprint on a separate *topo board*, and each bus
+or power rail into one net, drawn as wide as the real routing will be. On the topo board
+you arrange the blocks and sketch the rails and buses as single thick traces. Topo then
+moves the real parts to match, as one undo step, and draws your sketch on guide layers to
+route along. Both boards stay in sync both ways: change the board, export again; change
+the plan, import again.
+
+<!-- clip: overview.gif — the whole loop in ~15 s -->
+
+Topo is an IPC API plugin: it runs beside KiCad and talks to the open boards through
+`kicad-python`.
+
+## Requirements
+
+- KiCad 10 with **Preferences > Plugins > Enable KiCad API** turned on.
+- macOS, Windows or Linux. On Linux the plugin runs on the system Python, which may need
+  the `python3-tk` package for Topo's dialogs.
+
+## Install
+
+Download `topo-<version>.zip` from the releases page, then in KiCad open **Plugin and
+Content Manager > Install from File...** and pick it. KiCad creates the plugin's Python
+environment itself. The four Topo buttons appear in the PCB editor's toolbar (restart
+KiCad if they don't).
+
+## Workflow
+
+### 1. Start from a fresh layout
+
+Update the PCB from the schematic as usual. The parts land packed together in KiCad's
+default order.
+
+<!-- clip: 1-fresh-board.gif -->
+
+### 2. Arrange each functional block
+
+Place the parts of each block (a regulator, the MCU and its decoupling, a connector and its
+protection) roughly the way they belong together. Their exact positions inside the block
+are yours to finish later; Topo moves each block as a rigid whole.
+
+<!-- clip: 2-arrange-blocks.gif -->
+
+### 3. Make the blocks topo groups
+
+Select a block's footprints and click **Topo: Assign group** (chip icon), then name the
+group. Topo stores the group in each footprint's `Topo` field, so it is visible in the
+footprint properties and travels with the design. Component classes named `Topo_*` work
+too.
+
+<!-- clip: 3-assign-groups.gif -->
+
+### 4. Make the rails and buses topo nets
+
+Select a pad, track or via on each net that belongs together (a power rail, a data bus)
+and click **Topo: Assign net group** (routing icon), then name the net group. Topo keeps these in
+`Topo/topo-nets.json`. Net classes named `Topo_*` work too.
+
+<!-- clip: 4-assign-nets.gif -->
+
+### 5. Export the topo board
+
+Click **Topo: Export to topo board**. Topo writes `Topo/<board>-topo.kicad_pcb` next to
+your board and opens it in a new PCB editor:
+
+- each group is one footprint, with its pads, its outline and its courtyard;
+- each topo net is one net, as wide as its member nets side by side, in its own color;
+- everything else (other parts, existing routing and zones) shows as obstacles on a user
+  layer, and the board outline is copied.
+
+<!-- clip: 5-export.gif -->
+
+### 6. Plan, then import
+
+On the topo board, move and rotate the group footprints and route the topo nets as single
+traces, on any copper layer. Save, go back to your board and click **Topo: Import from
+topo board**:
+
+- each group's parts, tracks, vias and zones move to match its topo footprint;
+- the topo routing is drawn on user layers (one per copper layer, `User.3` and up) as a
+  guide for the real routing;
+- an outline you changed on the topo board is copied back.
+
+One Ctrl+Z undoes all of it.
+
+<!-- clip: 6-plan-and-import.gif -->
+
+### Keep going
+
+Export again whenever the board changes: Topo updates the topo board and keeps your topo
+placement and routing, and backs up the previous files in `Topo/backups/`. If the topo
+board is open, Topo saves it first and reloads it. A group moved in one board and not the
+other follows the move; a group moved in both is reported rather than guessed.
+
+## Commands
+
+| Button | What it does |
+|---|---|
+| **Topo: Assign group** | Puts the selected footprints in a topo group (their `Topo` field). |
+| **Topo: Assign net group** | Puts the nets of the selected items in a topo net group (`Topo/topo-nets.json`). |
+| **Topo: Export to topo board** | Writes or updates `Topo/<board>-topo.kicad_pcb` and shows it. |
+| **Topo: Import from topo board** | Moves the groups to match the topo board, copies its outline and draws its routing as guides. |
+
+## Files
+
+Topo keeps everything in a `Topo/` folder next to your board: the topo board and its
+project, `topo-state.json` (where everything was at the last sync), `topo-nets.json`,
+`topo.log` (every command's full report) and `backups/`. Commit the folder with your design
+if you want to keep the plan.
+
+## Limitations
+
+- Flipping a topo footprint to the back is not supported yet.
+- Never run *Update PCB from Schematic* on the topo board: it has no schematic.
+
+## Development
+
+### Layout
 
 ```
 kicad_plugin/   the KiCad action: plugin.json, launch.py, requirements.txt, icons
@@ -13,19 +129,7 @@ tools/          build_package.py (PCM zip), install_kicad_plugin.py (dev install
 tests/          pytest
 ```
 
-## Commands (PCB editor toolbar)
-
-- **Topo: Assign group**: put the selected footprints in a topo group (their `Topo` field).
-- **Topo: Assign net group**: put the nets of the selected items in a topo net group (`Topo/topo-nets.json`).
-- **Topo: Export to topo board**: write `Topo/<board>-topo.kicad_pcb`, or update it (keeps
-  the topo placement and routing). If the topo board is open in KiCad, it is saved first
-  and reloaded afterwards (or closed and reopened when its net classes change); otherwise it
-  opens in a new PCB editor. Each topo net has its own color.
-- **Topo: Import from topo board**: move the groups to match the topo board (saved first if
-  it is open), copy its
-  outline, and draw its routing on guide layers. One Ctrl+Z undoes it.
-
-## Build the package
+### Build the package
 
 ```sh
 python3 tools/build_package.py        # -> dist/topo-<version>.zip
@@ -38,7 +142,7 @@ Enable **Preferences > Plugins > Enable KiCad API** first.
 The version comes from `pyproject.toml`; the name and identifier from
 `kicad_plugin/plugin.json`. The same sources always give a byte-identical zip.
 
-## Development install
+### Development install
 
 ```sh
 python3 tools/install_kicad_plugin.py   # ~/Documents/KiCad/10.0/plugins/topo (macOS/Windows)
@@ -48,9 +152,13 @@ This copies only the small action and writes `checkout.json` pointing at this
 folder, so edits to `topo/` take effect on the next run without rebuilding.
 Remove that folder before installing the zip, or KiCad loads both.
 
-## Tests
+### Tests
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install -e ".[test]"
 .venv/bin/python -m pytest -q
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE).

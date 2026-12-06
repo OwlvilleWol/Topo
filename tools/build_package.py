@@ -16,9 +16,9 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# TODO: set these before publishing.
-AUTHOR = "bagoj"
-HOMEPAGE = "https://github.com/bagoj/Topo"
+AUTHOR = "Imre Biro"
+CONTACT = "imre.biro@micrathenem.com"
+HOMEPAGE = "https://github.com/OwlvilleWol/Topo"
 LICENSE = "MIT"  # a PCM schema license id; keep it in step with the LICENSE file
 TIMESTAMP = (2026, 1, 1, 0, 0, 0)  # fixed: the same sources give the same zip
 ACTION_FILES = ("plugin.json", "requirements.txt")
@@ -61,7 +61,7 @@ def metadata(plugin: dict) -> dict:
             "- Preferences > Plugins: Enable KiCad API"),
         "identifier": plugin["identifier"],
         "type": "plugin",
-        "author": {"name": AUTHOR, "contact": {"web": HOMEPAGE}},
+        "author": {"name": AUTHOR, "contact": {"email": CONTACT, "web": HOMEPAGE}},
         "license": LICENSE,
         "resources": {"Homepage": HOMEPAGE},
         "tags": ["layout", "topology", "planning"],

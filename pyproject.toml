@@ -6,9 +6,17 @@ build-backend = "setuptools.build_meta"
 name = "topo"
 version = "0.1.0"
 description = "Layout topology planning for KiCad PCBs"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Imre Biro", email = "imre.biro@micrathenem.com" }]
+
 # KiCad for macOS ships Python 3.9, and the action runs in KiCad's interpreter.
 requires-python = ">=3.9"
 dependencies = ["kicad-python>=0.9,<1"]
+
+[project.urls]
+Homepage = "https://github.com/OwlvilleWol/Topo"
 
 [project.optional-dependencies]
 test = ["pytest>=8,<10"]

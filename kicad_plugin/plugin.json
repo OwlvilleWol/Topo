@@ -1,6 +1,6 @@
 {
   "$schema": "https://go.kicad.org/api/schemas/v1",
-  "identifier": "com.github.bagoj.topo",
+  "identifier": "com.github.owlvillewol.topo",
   "name": "Topo",
   "description": "Plan the layout topology of a KiCad board.",
   "runtime": {
