@@ -25,10 +25,18 @@ Topo is an IPC API plugin: it runs beside KiCad and talks to the open boards thr
 
 ## Install
 
-Download `topo-<version>.zip` from the releases page, then in KiCad open **Plugin and
-Content Manager > Install from File...** and pick it. KiCad creates the plugin's Python
-environment itself. The four Topo buttons appear in the PCB editor's toolbar (restart
-KiCad if they don't).
+Build the plugin package from this repository. It needs Python 3.9 or newer, with no other
+packages:
+
+```sh
+git clone https://github.com/OwlvilleWol/Topo.git     # or Code > Download ZIP, and unpack it
+cd Topo
+python3 tools/build_package.py                        # -> dist/topo-<version>.zip
+```
+
+Then in KiCad open **Plugin and Content Manager > Install from File...** and pick
+`dist/topo-<version>.zip`. KiCad creates the plugin's Python environment itself. The four
+Topo buttons appear in the PCB editor's toolbar (restart KiCad if they don't).
 
 ## Workflow
 
