@@ -130,3 +130,15 @@ def test_update_refuses_an_open_topo_board(source):
     lock.write_text("{}")
     result = build_topo(source, update=True)
     assert not result.ok and "open in KiCad" in result.report()
+    # unless the caller saves it and reloads it afterwards (launcher.export_topo)
+    reloaded = build_topo(source, update=True, open_ok=True)
+    assert reloaded.ok and reloaded.updated
+
+
+def test_no_running_kicad_means_no_open_board(tmp_path, monkeypatch):
+    from topo import live
+    monkeypatch.setenv("KICAD_API_SOCKET", f"ipc://{tmp_path}/api.sock")
+    assert live.socket_folder() == tmp_path
+    (tmp_path / "api-1.sock").write_text("")        # stale: nothing listens there
+    pytest.importorskip("kipy")
+    assert live.find_open_board(tmp_path / "x.kicad_pcb") is None

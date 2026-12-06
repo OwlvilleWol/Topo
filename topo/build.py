@@ -96,11 +96,13 @@ def backup(paths, folder: Path) -> Path | None:
 
 def build_topo(source_pcb: Path, board_text: str | None = None,
                netclass_map: Mapping[str, list] | None = None, force: bool = False,
-               update: bool = False) -> Result:
+               update: bool = False, open_ok: bool = False) -> Result:
     """Write the topo board. When it exists already: update=True refreshes it from the
     source and keeps the topo placement and routing (refresh.py); force=True writes a new
     one over it; otherwise nothing is written. board_text and netclass_map come from the
-    live board when given; otherwise the saved .kicad_pcb and its .kicad_pro are used."""
+    live board when given; otherwise the saved .kicad_pcb and its .kicad_pro are used.
+    open_ok: the topo board may be open in KiCad, because the caller saved it and reloads
+    it afterwards (launcher.export_topo)."""
     from . import refresh
 
     source_pcb = Path(source_pcb)
@@ -118,8 +120,9 @@ def build_topo(source_pcb: Path, board_text: str | None = None,
             f"The topo board already exists ({FOLDER}/{target.name}); nothing was written. "
             "Export again and answer Yes to update it (your topo placement and routing are kept)."))
         return result
-    if is_open(target):
-        result.issues.append(model.Issue(model.ERROR, f"{target.name} is open in KiCad. Save and close it, "
+    if is_open(target) and not open_ok:
+        result.issues.append(model.Issue(model.ERROR, f"{target.name} is open in KiCad, and Topo could not reach "
+                                                      "that editor to save and reload it. Save and close it, "
                                                       "then export again."))
         return result
 

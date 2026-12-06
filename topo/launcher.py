@@ -40,31 +40,54 @@ def _log(source: Path, command: str, text: str) -> None:
 # --- export -----------------------------------------------------------------------------
 
 def export_topo(board) -> tuple:
-    """Write the topo board, or, when it exists and the user agrees, update it."""
+    """Write the topo board, or, when it exists and the user agrees, update it. When the topo
+    board is open in KiCad, it is saved first (so its unsaved edits are kept) and reloaded
+    after the update."""
     from . import dialog
-    from .build import build_topo, topo_board_path
+    from .build import build_topo, is_open, topo_board_path
+    from .live import find_open_board
 
     source = source_path(board)
     target = topo_board_path(source)
     update = target.exists()
+    live = find_open_board(target) if update else None
+    if live is not None:
+        editor = "It is open in KiCad: Topo saves it first and reloads it when done."
+    elif update and is_open(target):
+        editor = "It looks open in KiCad, but Topo cannot reach that editor: save and close it first."
+    else:
+        editor = ""
     if update and not dialog.ask_yes_no(TITLE, (
             f"The topo board already exists ({target.parent.name}/{target.name}).\n\n"
             "Update it from this board?\n"
             "- Kept: the topo footprints' placement, all topo routing, and anything else added there.\n"
             "- Rebuilt: what is inside each group, the obstacles, the footprint cut-outs and the topo net classes.\n"
-            "- The current files are backed up in Topo/backups first.\n\n"
-            "The topo board must be saved and closed.")):
+            "- The current files are backed up in Topo/backups first."
+            + (f"\n\n{editor}" if editor else ""))):
         return True, ""
-    result = build_topo(source, board.get_as_string(), live_netclasses(board), update=update)
+    if live is not None:
+        live.save()
+    result = build_topo(source, board.get_as_string(), live_netclasses(board), update=update,
+                        open_ok=live is not None)
     if not result.ok:
         return False, result.report()
     pcb = next(path for path in result.written if path.suffix == ".kicad_pcb")
     summary = (f"Topo board {'updated' if result.updated else 'written'}: {pcb.parent.name}/{pcb.name} "
                f"({len(result.model.groups)} groups, {len(result.model.nets)} nets)")
+    report = result.report()
+    notable = any(issue.level != "error" for issue in result.issues)
+    if live is not None:
+        try:
+            live.revert()
+            report += f"\nReloaded {pcb.name} in its editor."
+        except Exception as error:
+            report += f"\nCould not reload {pcb.name} in its editor ({error}): reopen it from File > Open Recent."
+            summary += "; reopen it to see the update"
+            notable = True
     warnings = sum(issue.level != "error" for issue in result.issues)
     if warnings:
         summary += f", {warnings} warning{'s' if warnings != 1 else ''}"
-    return True, result.report(), summary, bool(warnings)
+    return True, report, summary, notable
 
 
 # --- import --------------------------------------------------------------------------
@@ -194,7 +217,8 @@ def import_topo(board) -> tuple:
     from . import apply as applymod
     from . import board as boardmod
     from . import dialog
-    from .build import load_model, state_path, topo_board_path, is_open
+    from .build import load_model, state_path, topo_board_path
+    from .live import find_open_board
 
     source = source_path(board)
     topo_path, state_file = topo_board_path(source), state_path(source)
@@ -203,6 +227,9 @@ def import_topo(board) -> tuple:
     model = load_model(source, board.get_as_string(), live_netclasses(board))
     if not model.ok:
         return False, "\n".join(str(issue) for issue in model.issues)
+    topo_editor = find_open_board(topo_path)
+    if topo_editor is not None:
+        topo_editor.save()      # import what its editor shows, unsaved edits included
     topo = boardmod.parse(topo_path.read_text(encoding="utf-8"))
     state = applymod.load_state(state_file)
 
@@ -269,8 +296,8 @@ def import_topo(board) -> tuple:
         lines.append("Enabled the guide layers in Board Setup (rename them there if you like, e.g. TopoGuide.F.Cu).")
     if any(group.owned.zones for group in plan.moving()):
         lines.append("Moved zones keep their old fill until you refill (B).")
-    if is_open(topo_path):
-        lines.append(f"{topo_path.name} is open: this used it as last saved, without unsaved changes.")
+    if topo_editor is not None:
+        lines.append(f"{topo_path.name} is open in KiCad: saved it first, so this used what its editor shows.")
     lines.append("One Ctrl+Z undoes all of it.")
     count = len(plan.moving())
     summary = (f"Topo imported: {count} group{'s' if count != 1 else ''} moved, {len(created)} guides drawn"

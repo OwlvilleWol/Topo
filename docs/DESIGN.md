@@ -57,12 +57,26 @@ What it does not give us:
 
 - *Export to topo board* (run from the source board): writes the topo board, or, when it
   exists and the user agrees, updates it from the live source board. The update rewrites
-  the topo board's file, so the topo board must be saved and closed (see "Export as an update").
-- *Import from topo board* (run from the source board): reads the saved topo board, moves
-  the source items, copies its outline and writes the guides, as one commit.
+  the topo board's file; when the topo board is open, Topo saves it first and reloads it
+  afterwards in its editor (see "Reaching the topo board's editor").
+- *Import from topo board* (run from the source board): reads the topo board's file (saving
+  it first when it is open), moves the source items, copies its outline and writes the
+  guides, as one commit.
 
-So the only requirement is that the user saves the topo board first (and closes it to export). Topo can check its
-`.lck` file and modification time and warn about this. It can never touch a board with unsaved changes.
+## Reaching the topo board's editor
+
+The topo board is a project of its own, so it opens in a separate KiCad (a second pcbnew).
+Every running KiCad serves the API on its own socket in the same folder (`/tmp/kicad/`:
+`api.sock` for the first, `api-<pid>.sock` for the others). `topo/live.py` asks each one
+for its open boards and matches the topo board's path. Another KiCad rejects our token, so
+the connection sends an empty one, which any KiCad accepts. Dead sockets fail at once.
+
+- Export: `save()` (so unsaved topo edits are kept and backed up), rewrite the file,
+  `revert()` (reload from disk). Checked live: 0.02 s and 0.18 s, no dialogs, and an edit
+  made only on disk shows up after the reload.
+- Import: `save()`, so it uses what the topo editor shows.
+- When the board looks open (a `.lck` file) but no editor answers, Export refuses as before:
+  save and close it first. If the reload fails, the summary says to reopen it.
 
 ## Shared coordinate frame
 
@@ -209,7 +223,7 @@ When the topo board exists, Export asks, then rebuilds from the live source boar
 - A footprint in two `Topo_*` component classes, or a net in two `Topo_*` net classes.
 - Empty classes, or topo nets with pads in only one group (nothing to connect).
 - A topo footprint flipped to the other side (not supported in v1, reported).
-- The other board unsaved or stale (`.lck`, mtime).
+- The topo board open in an editor Topo can't reach (`.lck` without an API answer).
 
 ## Live API results (KiCad 10.0.6, kicad-python 0.9.3, 2026-12-05)
 
@@ -235,8 +249,8 @@ closed file instead (below). `kicad-cli` leaves stale `~*.lck` files, so the
 ## Roadmap
 
 0. **Spike in KiCad 10**: partly done, see "Live API results" below. Still open:
-   dynamic component classes (Board Setup rules) in `get_as_string()`; separate API
-   sockets for the source and topo editors. (User layers can't be renamed: see Guides. Tk dialogs work
+   dynamic component classes (Board Setup rules) in `get_as_string()`. (Separate API
+   sockets: done, see "Reaching the topo board's editor".) (User layers can't be renamed: see Guides. Tk dialogs work
    once Tcl is pointed at KiCad's bundled library.)
 1. **Core**: an S-expression reader/writer (pure Python, no dependencies), a model
    (groups, nets, owned items, rigid transforms), extraction from board text, and
@@ -245,7 +259,8 @@ closed file instead (below). `kicad-cli` leaves stale `~*.lck` files, so the
 3. **Import from topo board**: done (2026-12-05). Rigid moves, the outline and guides into the
    live source board, as one commit. Checked live on the sandbox: 326 items and 36 guides
    in 0.22 s; a 90° turn puts pads within 1 nm.
-4. **Export as an update**: done (2026-12-05), on the closed topo board's file, with backups.
+4. **Export as an update**: done (2026-12-05), on the topo board's file, with backups; an open
+   topo board is saved first and reloaded after.
    Whole-group move detection and conflicts as below. A live refresh inside an open topo
    board is still possible later.
 5. Later: flips, helpers to create the classes, concave courtyard hulls.
