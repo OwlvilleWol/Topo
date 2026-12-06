@@ -208,9 +208,14 @@ def _activate_app() -> None:
 
 
 def _run(root, focus) -> None:
+    """Show the window and wait. On macOS the app is made active before the window appears:
+    a window that appears first and is activated after takes keys at once, but KiCad's Tk
+    (8.6.12) ignores most mouse clicks in it, and in its drop-down lists, until its title bar
+    is clicked."""
     _center(root)
-    root.deiconify()
     _activate_app()
+    root.update()
+    root.deiconify()
     root.lift()
     root.after(50, lambda: (root.focus_force(), focus.focus_set()))
     root.mainloop()
