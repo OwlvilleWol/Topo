@@ -19,3 +19,17 @@ def test_unknown_editor_falls_back_to_the_main_screen():
         assert dialog._placement(Screen()) == ((0, 0, 1920, 1080), (0, 0, 1920, 1080))
     finally:
         dialog._where = None
+
+
+def test_native_answer_counts_a_button_given_as_text(monkeypatch, tmp_path):
+    """osascript's bridge may hand the button index back as "0"; that is still the first button."""
+    import subprocess
+
+    monkeypatch.setattr(dialog.sys, "platform", "darwin")
+    monkeypatch.setattr(dialog, "OSASCRIPT", tmp_path)          # any path that exists
+    monkeypatch.delenv("TOPO_TK", raising=False)
+    monkeypatch.setattr(dialog, "_where", ())
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a, 0, stdout='{"button": "0", "text": " Topo_MCU "}', stderr=""))
+    assert dialog.ask_yes_no("Topo", "Update?") is True
+    assert dialog.ask_group("Topo", "Group:", ["Topo_MCU"]) == "Topo_MCU"

@@ -208,8 +208,11 @@ def _native(request: dict) -> dict | None:
         print(f"Topo could not open its macOS window: {problem}")
         return None
     try:
-        return json.loads(done.stdout)
-    except ValueError:
+        answer = json.loads(done.stdout)
+        if "button" in answer:
+            answer["button"] = int(answer["button"])     # the bridge may hand it back as text
+        return answer
+    except (ValueError, TypeError):
         print(f"Topo could not open its macOS window: {done.stderr.strip()}")
         return None
 

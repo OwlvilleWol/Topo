@@ -9,7 +9,7 @@ ObjC.import('Cocoa');
 
 var chosen = null;                      // the index of the button clicked
 ObjC.registerSubclass({name: 'TopoTarget', methods: {'clicked:': {
-    types: ['void', ['id']], implementation: function (sender) { chosen = sender.tag; }}}});
+    types: ['void', ['id']], implementation: function (sender) { chosen = Number(sender.tag); }}}});
 
 function place(win, a, bottom) {
     // a.window, a.display: [left, top, width, height], y down from the main display's top.
