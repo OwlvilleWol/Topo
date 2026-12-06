@@ -1,4 +1,7 @@
-"""Small Tk dialogs for the KiCad actions (IPC plugins run outside KiCad, so no wx).
+"""Small dialogs for the KiCad actions (IPC plugins run outside KiCad, so no wx).
+
+On macOS they are native AppKit windows (macdialog.js, run by osascript), because KiCad's Tk
+loses mouse clicks there; Tk is the fallback, and what Windows and Linux use.
 
 KiCad's own Python on macOS and Windows includes Tk; on Linux the plugin runs on the
 system Python, which may need the python3-tk package. Without Tk, messages go to stdout
@@ -181,6 +184,36 @@ def _center(window) -> None:
                          width, height, display))
 
 
+# --- macOS: native windows ---------------------------------------------------------------------
+# KiCad's Tk (8.6.12) loses most mouse clicks on recent macOS (keys still work), so on macOS
+# Topo's windows are AppKit's, drawn by macdialog.js through osascript. Tk stays as the fallback.
+
+OSASCRIPT = Path("/usr/bin/osascript")
+
+
+def _native(request: dict) -> dict | None:
+    """Show a window with macdialog.js and return its answer; None if that isn't possible."""
+    if sys.platform != "darwin" or not OSASCRIPT.exists() or os.environ.get("TOPO_TK"):
+        return None
+    import json
+
+    remember_placement()
+    if _where:
+        request = {**request, "window": _where[0], "display": _where[1]}
+    script = Path(__file__).with_name("macdialog.js")
+    try:
+        done = subprocess.run([str(OSASCRIPT), "-l", "JavaScript", str(script), json.dumps(request)],
+                              capture_output=True, text=True)
+    except OSError as problem:
+        print(f"Topo could not open its macOS window: {problem}")
+        return None
+    try:
+        return json.loads(done.stdout)
+    except ValueError:
+        print(f"Topo could not open its macOS window: {done.stderr.strip()}")
+        return None
+
+
 def _activate_app() -> None:
     """Make this process the active app on macOS. KiCad starts the plugin as a background
     process, so its window shows on top but inactive, and the first click on a button only
@@ -267,6 +300,9 @@ def _message(root, title: str, text: str, error: bool, buttons) -> str | None:
 
 def show(title: str, text: str, error: bool = False) -> None:
     print(text)
+    if _native({"kind": "message", "heading": "Topo hit a problem" if error else "Topo", "text": text,
+                "buttons": ["OK"], "error": error}) is not None:
+        return
     if tk is not None:
         try:
             root = _root()
@@ -282,6 +318,12 @@ def notify(title: str, text: str, details: str = "", seconds: float = 3.0) -> No
     """A short message near the bottom of the KiCad window that fades by itself (KiCad's API can't
     write to its status bar). With details, it stays longer and a click opens them."""
     print(text)
+    answer = _native({"kind": "toast", "text": text, "details": bool(details),
+                      "seconds": max(seconds, 7.0) if details else seconds})
+    if answer is not None:
+        if answer.get("clicked") and details:
+            show(title, details)
+        return
     if tk is None:
         return
     try:
@@ -336,6 +378,9 @@ def notify(title: str, text: str, details: str = "", seconds: float = 3.0) -> No
 def ask_yes_no(title: str, text: str) -> bool:
     """False when there is no Tk (the safe answer)."""
     print(text)
+    answer = _native({"kind": "message", "heading": "Topo", "text": text, "buttons": ["Yes", "No"], "error": False})
+    if answer is not None:
+        return answer.get("button") == 0
     if tk is None:
         return False
     return _message(_root(), title, text, False, [("No", False), ("Yes", True)]) is True
@@ -353,6 +398,11 @@ def _native_alert(title: str, text: str, error: bool) -> None:
 
 def ask_group(title: str, prompt: str, existing: list, current: str = "") -> str | None:
     """A name typed or picked from `existing`; '' to clear; None if cancelled."""
+    answer = _native({"kind": "group", "heading": "Topo", "text": prompt, "choices": sorted(existing),
+                      "current": current, "hint": "Pick a group or type a new name. Leave empty to remove "
+                                                  "from any group.", "buttons": ["OK", "Cancel"], "error": False})
+    if answer is not None:
+        return (answer.get("text") or "").strip() if answer.get("button") == 0 else None
     if tk is None:
         print("Topo needs Tk for this dialog (on Linux: install python3-tk)")
         return None

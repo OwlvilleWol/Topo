@@ -129,7 +129,11 @@ that's no longer on the board is a warning (it was renamed or removed).
 - **Topo: Assign net group** works on the selected pads, tracks, vias and zones. Their nets go to the
   chosen group the same way, in `topo-nets.json`.
 - Dialogs use Tk, which KiCad's Python includes on macOS and Windows. On Linux, the plugin needs the
-  system's `python3-tk` package.
+  system's `python3-tk` package. On macOS they are native AppKit windows instead (`topo/macdialog.js`,
+  run by `osascript -l JavaScript`): KiCad 10's Tk 8.6.12 loses most mouse clicks on recent macOS
+  (keys still work), and a click test showed no way of opening a Tk window avoids it. `runModal` would
+  centre the window on the main display, so the script runs its own event loop to keep it over the
+  editor the action came from. Tk remains the fallback, and `TOPO_TK=1` forces it.
 - Risk: *Update PCB from Schematic* with "update footprint fields" turned on may drop fields that
   aren't on the symbol. The state file records each member's group by its UUID, so lost fields
   can be restored.
