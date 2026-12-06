@@ -75,6 +75,9 @@ the connection sends an empty one, which any KiCad accepts. Dead sockets fail at
   `revert()` (reload from disk). Checked live: 0.02 s and 0.18 s, no dialogs, and an edit
   made only on disk shows up after the reload.
 - Import: `save()`, so it uses what the topo editor shows.
+- Export with no editor on the topo board: start a new one with `get_kicad_binary_path("pcbnew")`
+  (on macOS through `open -n -a pcbnew.app`, so it comes to the front), detached from the
+  plugin. Checked live: it answers on its socket about 3 s later.
 - When the board looks open (a `.lck` file) but no editor answers, Export refuses as before:
   save and close it first. If the reload fails, the summary says to reopen it.
 

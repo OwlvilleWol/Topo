@@ -42,10 +42,10 @@ def _log(source: Path, command: str, text: str) -> None:
 def export_topo(board) -> tuple:
     """Write the topo board, or, when it exists and the user agrees, update it. When the topo
     board is open in KiCad, it is saved first (so its unsaved edits are kept) and reloaded
-    after the update."""
+    after the update; otherwise it is opened in a new PCB editor."""
     from . import dialog
     from .build import build_topo, is_open, topo_board_path
-    from .live import find_open_board
+    from .live import find_open_board, open_in_new_editor
 
     source = source_path(board)
     target = topo_board_path(source)
@@ -83,6 +83,14 @@ def export_topo(board) -> tuple:
         except Exception as error:
             report += f"\nCould not reload {pcb.name} in its editor ({error}): reopen it from File > Open Recent."
             summary += "; reopen it to see the update"
+            notable = True
+    else:
+        try:
+            from kipy import KiCad
+            open_in_new_editor(pcb, KiCad.from_client(board._kicad).get_kicad_binary_path("pcbnew"))
+            report += f"\nOpened {pcb.name} in a new PCB editor."
+        except Exception as error:
+            report += f"\nCould not open {pcb.name} in a new PCB editor ({error}): open it from File > Open."
             notable = True
     warnings = sum(issue.level != "error" for issue in result.issues)
     if warnings:

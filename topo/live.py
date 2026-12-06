@@ -45,3 +45,21 @@ def find_open_board(path: Path):
             if _same_file(Path(document.project.path) / document.board_filename, path):
                 return Board(kicad._client, document)
     return None
+
+
+def open_in_new_editor(path: Path, pcbnew: str) -> None:
+    """Start a separate PCB editor on path. pcbnew: the binary, as KiCad reports it
+    (KiCad.get_kicad_binary_path). The editor outlives the plugin."""
+    import subprocess
+    import sys
+
+    binary = Path(pcbnew)
+    app = next((parent for parent in binary.parents if parent.suffix == ".app"), None)
+    if sys.platform == "darwin" and app is not None:
+        command = ["open", "-n", "-a", str(app), "--args", str(path)]   # a proper app, in front
+    else:
+        command = [str(binary), str(path)]
+    detach = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
+              if sys.platform == "win32" else {"start_new_session": True})
+    subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, close_fds=True, **detach)
