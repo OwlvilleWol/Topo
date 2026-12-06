@@ -1,3 +1,7 @@
+
+
+
+
 # Topo
 
 Plan the layout topology of a KiCad 10 board before you route it.
@@ -33,7 +37,7 @@ KiCad if they don't).
 Update the PCB from the schematic as usual. The parts land packed together in KiCad's
 default order.
 
-<!-- clip: docs/media/1-sch-to-pcb.mp4 (replace this line with the clip's github.com/user-attachments link, see docs/RECORDING.md) -->
+https://github.com/user-attachments/assets/f58807a3-86b3-49f6-8436-9114011cc0c1
 
 ### 2. Arrange each functional block
 
@@ -41,7 +45,7 @@ Place the parts of each block (a regulator, the MCU and its decoupling, a connec
 protection) roughly the way they belong together. Their exact positions inside the block
 are yours to finish later; Topo moves each block as a rigid whole.
 
-<!-- clip: docs/media/2-arrange-blocks.mp4 (replace this line with the clip's github.com/user-attachments link, see docs/RECORDING.md) -->
+https://github.com/user-attachments/assets/96bde0ca-e326-42ac-ad1c-ac11a68f2d9f
 
 ### 3. Make the blocks topo groups
 
@@ -49,8 +53,10 @@ Select a block's footprints and click **Topo: Assign group** (chip icon), then n
 group. Topo stores the group in each footprint's `Topo` field, so it is visible in the
 footprint properties and travels with the design. Component classes named `Topo_*` work
 too.
+[
 
-<!-- clip: docs/media/3-assign-groups.mp4 (replace this line with the clip's github.com/user-attachments link, see docs/RECORDING.md) -->
+https://github.com/user-attachments/assets/619771fa-66f6-4321-af03-22ebd0837f28
+
 
 ### 4. Make the rails and buses topo nets
 
@@ -58,7 +64,8 @@ Select a pad, track or via on each net that belongs together (a power rail, a da
 and click **Topo: Assign net group** (routing icon), then name the net group. Topo keeps these in
 `Topo/topo-nets.json`. Net classes named `Topo_*` work too.
 
-<!-- clip: docs/media/4-assign-nets.mp4 (replace this line with the clip's github.com/user-attachments link, see docs/RECORDING.md) -->
+https://github.com/user-attachments/assets/e6ec0cc3-da31-4b74-9995-cd5b8f0fe23a
+
 
 ### 5. Export the topo board
 
@@ -70,14 +77,16 @@ your board and opens it in a new PCB editor:
 - everything else (other parts, existing routing and zones) shows as obstacles on a user
   layer, and the board outline is copied.
 
-<!-- clip: docs/media/5-export.mp4 (replace this line with the clip's github.com/user-attachments link, see docs/RECORDING.md) -->
+
+https://github.com/user-attachments/assets/f431b4a9-8667-4ce3-a7f8-3f900c5ddd70
+
 
 ### 6. Plan on the topo board
 
 On the topo board, move and rotate the group footprints and route the topo nets as single
 traces, on any copper layer. Then save it.
 
-<!-- clip: docs/media/6-edit-topo.mp4 (replace this line with the clip's github.com/user-attachments link, see docs/RECORDING.md) -->
+https://github.com/user-attachments/assets/51298e8f-1733-4320-9a5b-44ac7c1695bd
 
 ### 7. Import the plan
 
@@ -90,7 +99,9 @@ Go back to your board and click **Topo: Import from topo board**:
 
 One Ctrl+Z undoes all of it.
 
-<!-- clip: docs/media/7-import.mp4 (replace this line with the clip's github.com/user-attachments link, see docs/RECORDING.md) -->
+
+https://github.com/user-attachments/assets/370a663a-7710-4700-8fcb-b9f780f05af5
+
 
 ### Keep going
 
