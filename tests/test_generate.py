@@ -101,3 +101,22 @@ def test_deterministic():
     build = lambda: generate.generate(model.build(source, netclasses.resolve(project, source.nets())),
                                       project, "two_groups")
     assert build() == build()
+
+
+def test_effective_class_follows_kicad_priority():
+    project = {"net_settings": {"classes": [
+        {"name": "Default", "track_width": 0.2, "clearance": 0.15, "via_diameter": 0.6, "via_drill": 0.3},
+        {"name": "Power", "track_width": 1.5, "clearance": None, "priority": 5},
+        {"name": "Wide", "track_width": 2.0, "clearance": 0.3, "priority": 9},
+        {"name": "Topo_24V", "track_width": None, "priority": 0}]}}
+    power = netclasses.effective(project, ["Topo_24V", "Power", "Wide"])
+    assert (power.track_width, power.clearance) == (1.5, 0.3)    # width from Power, clearance from Wide
+    assert netclasses.effective(project, []).track_width == 0.2
+
+
+def test_topo_net_is_as_wide_as_its_members():
+    nc = netclasses.NetClass
+    single = generate.corridor([nc("P", 1.5, 0.2, 0.8, 0.4)])
+    assert single == (1.5, 0.2, 0.8, 0.4)                        # a 1.5 mm rail stays 1.5 mm
+    bus = generate.corridor([nc("a", 0.2, 0.15, 0.6, 0.3), nc("b", 0.5, 0.2, 0.6, 0.3)])
+    assert bus == (pytest.approx(0.2 + 0.5 + 0.2), 0.2, 0.6, 0.3)

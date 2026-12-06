@@ -17,6 +17,7 @@ from .board import Board, Shape, arc_points
 from .geometry import Pose, bbox, convex_hull
 from .model import Group, Model, outline, owned, unowned
 from .netclasses import classes as project_classes
+from .netclasses import effective as effective_class
 from .sexpr import Sym
 
 FORMAT_VERSION = 20260206          # KiCad 10
@@ -304,6 +305,16 @@ def bus_width(lines: int, width: float, clearance: float) -> float:
     return round(lines * width + max(0, lines - 1) * clearance, 4)
 
 
+def corridor(members) -> tuple:
+    """(track width, clearance, via diameter, via drill) for a topo net whose member nets
+    route with the NetClass settings `members`: each member's own track side by side with the
+    widest clearance between them, and the largest via."""
+    members = list(members)
+    clearance = max(m.clearance for m in members)
+    width = round(sum(m.track_width for m in members) + (len(members) - 1) * clearance, 4)
+    return width, clearance, max(m.via_diameter for m in members), max(m.via_drill for m in members)
+
+
 # --- net colors -------------------------------------------------------------------------
 
 # Distinct colors that read on KiCad's dark and light backgrounds (after Sasha Trubetskoy's
@@ -393,13 +404,10 @@ def project(model: Model, source_project: dict, filename: str, previous_colors: 
     patterns = []
     colors = net_colors(list(model.nets), previous_colors)
     for priority, (name, net) in enumerate(sorted(model.nets.items())):
-        source = found.get(name) or default
-        width = source.track_width if source else 0.2
-        clearance = source.clearance if source else 0.2
-        entries.append({"name": name, "clearance": clearance,
-                        "track_width": bus_width(len(net.nets), width, clearance),
-                        "via_diameter": source.via_diameter if source else 0.6,
-                        "via_drill": source.via_drill if source else 0.3, "priority": priority,
+        members = [effective_class(source_project, model.classes_of.get(member, ())) for member in sorted(net.nets)]
+        width, clearance, via_diameter, via_drill = corridor(members)
+        entries.append({"name": name, "clearance": clearance, "track_width": width,
+                        "via_diameter": via_diameter, "via_drill": via_drill, "priority": priority,
                         "pcb_color": colors[name]})
         patterns.append({"netclass": name, "pattern": name})
     result = {"meta": {"filename": filename, "version": 3},

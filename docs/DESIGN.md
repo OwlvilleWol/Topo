@@ -164,8 +164,12 @@ Also copied: the board outline (Edge.Cuts) and the stackup, so layer names match
   - tracks, vias and zones no group owns.
   The topo board is written as a file, so Topo names these user layers itself.
 - **Topo net classes** in the topo `.kicad_pro`: one per topo net. Its track width is the
-  bus width, `n·w + (n−1)·clearance` from the source net class, so a topo trace takes up the
-  space the real bus will need.
+  bus width: each member net's own track width side by side, with the widest member
+  clearance between them (`Σw + (n−1)·c`), so a topo trace takes up the space the real
+  routing will need; a single 1.5 mm rail stays 1.5 mm. Each member's width is what KiCad
+  routes it with: for each value, the highest-priority of its net classes that sets it,
+  else Default (`netclasses.effective`; the live API gives the net's class names). Vias are
+  the largest member via.
 - The board has no schematic. Its connectivity is just the pad nets, and its ratsnest is the
   topo netlist. (*Update PCB from Schematic* must never be run on it; the README will say so.)
 
@@ -193,6 +197,14 @@ missing guide layers (that step alone is outside the undo). Each Apply removes o
 drew last time (their UUIDs are in the state) and draws them again.
 
 ## Apply topo, step by step
+
+After the commit, if anything moved, Import toggles the global ratsnest twice
+(`pcbnew.Control.showRatsnest`). KiCad keeps a local ratsnest flag on every pad, track and
+zone, and with the global ratsnest off it draws a line when either end has the flag. Items
+updated through the API come back with it on, so the moved nets showed their ratsnest.
+Each toggle sets every item's flag to the global state (`BOARD::SetElementVisibility`), so
+two leave the user's setting as it was and the flags in line with it. The toggles aren't
+undo steps, so one Ctrl+Z still undoes the import.
 
 1. Read the live source board, the saved topo board and `topo-state.json`.
 2. Per group, compare the topo footprint's pose with the recorded reference pose (moved in

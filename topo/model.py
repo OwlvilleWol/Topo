@@ -75,6 +75,7 @@ class Model:
     net_of: dict                               # board net name -> topo net name
     group_of: dict                             # footprint uuid -> group name
     issues: list
+    classes_of: dict = field(default_factory=dict)   # board net name -> its KiCad net class names
 
     @property
     def ok(self) -> bool:
@@ -139,7 +140,7 @@ def build(board: Board, netclasses: Mapping[str, list], prefix: str = PREFIX,
             nets.setdefault(topo[0], TopoNet(topo[0], set())).nets.add(net)
             net_of[net] = topo[0]
 
-    model = Model(board, groups, nets, net_of, group_of, issues)
+    model = Model(board, groups, nets, net_of, group_of, issues, dict(netclasses))
     _check_connectivity(model)
     return model
 

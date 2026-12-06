@@ -42,6 +42,21 @@ def classes(project: dict) -> dict:
             for name, entry in raw.items()}
 
 
+def effective(project: dict, names: Iterable[str]) -> NetClass:
+    """The settings KiCad routes a net with when it carries the classes `names`: each value
+    from the highest-priority class (lowest number) that sets it, else from Default."""
+    raw = {c.get("name", ""): c for c in project.get("net_settings", {}).get("classes", [])}
+    chosen = sorted((raw[name] for name in names if name in raw and name != "Default"),
+                    key=lambda entry: entry.get("priority", 2**31))
+    chosen.append(raw.get("Default", {}))
+
+    def pick(key, fallback):
+        return next((float(entry[key]) for entry in chosen if entry.get(key) is not None), fallback)
+
+    return NetClass("+".join(names) or "Default", pick("track_width", 0.2), pick("clearance", 0.2),
+                    pick("via_diameter", 0.6), pick("via_drill", 0.3))
+
+
 def _matches(pattern: str, net: str) -> bool:
     if fnmatch.fnmatchcase(net, pattern):
         return True

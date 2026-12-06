@@ -128,6 +128,26 @@ def export_topo(board) -> tuple:
     return True, "\n".join([result.report(), *notes]), summary, notable
 
 
+RATSNEST_TOGGLE = "pcbnew.Control.showRatsnest"
+
+
+def restore_ratsnest(board) -> None:
+    """Hide the ratsnest of moved items again when it is turned off (a KiCad 10 quirk).
+
+    KiCad keeps a local "show ratsnest" flag on every pad, track and zone; with the global
+    ratsnest off, a line is drawn when either end has it. Items changed through the API come
+    back with it on, so the moved nets show their ratsnest. Toggling the global ratsnest sets
+    every item's flag to the global state, so toggling it twice restores the state the user
+    had, whichever it was, without Topo having to know it."""
+    from kipy import KiCad
+    kicad = KiCad.from_client(board._kicad)
+    try:
+        kicad.run_action(RATSNEST_TOGGLE)
+    except Exception:
+        return                       # nothing toggled: nothing to restore
+    kicad.run_action(RATSNEST_TOGGLE)
+
+
 def _pcbnew(board) -> str:
     from kipy import KiCad
     return KiCad.from_client(board._kicad).get_kicad_binary_path("pcbnew")
@@ -328,6 +348,8 @@ def import_topo(board) -> tuple:
         board.drop_commit(commit)
         raise
     board.push_commit(commit, "Topo: import topo board")
+    if moved:
+        restore_ratsnest(board)
 
     state_file.write_text(json.dumps(applymod.next_state(state, plan, model, [c.id.value for c in created]),
                                      indent=2) + "\n", encoding="utf-8")
