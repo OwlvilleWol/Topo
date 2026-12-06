@@ -11,3 +11,6 @@ dist/
 *.lck
 *-backups/
 _autosave-*
+
+# macOS
+.DS_Store
