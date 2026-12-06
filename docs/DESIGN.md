@@ -262,7 +262,7 @@ When the topo board exists, Export asks, then rebuilds from the live source boar
 
 ## Live API results (KiCad 10.0.6, kicad-python 0.9.3, 2026-12-05)
 
-Tested from a terminal against `Topo-sandbox/ECalTopoSandbox` (reverted afterwards):
+Tested from a terminal against a copy of a real six-layer board (reverted afterwards):
 
 | What | Result |
 |---|---|
@@ -292,7 +292,7 @@ closed file instead (below). `kicad-cli` leaves stale `~*.lck` files, so the
    validation. Unit-tested on fixture boards, with no KiCad needed.
 2. **Export to topo board**: write the topo project files from the source board.
 3. **Import from topo board**: done (2026-12-05). Rigid moves, the outline and guides into the
-   live source board, as one commit. Checked live on the sandbox: 326 items and 36 guides
+   live source board, as one commit. Checked live on a real board: 326 items and 36 guides
    in 0.22 s; a 90° turn puts pads within 1 nm.
 4. **Export as an update**: done (2026-12-05), on the topo board's file, with backups; an open
    topo board is saved first and reloaded after.

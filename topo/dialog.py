@@ -60,9 +60,36 @@ def _center(window) -> None:
     window.geometry(f"+{x}+{y}")
 
 
+def _activate_app() -> None:
+    """Make this process the active app on macOS. KiCad starts the plugin as a background
+    process, so its window shows on top but inactive, and the first click on a button only
+    activates it. AppKit is already loaded by Tk; it is called through the Objective-C
+    runtime, so no extra package is needed."""
+    if sys.platform != "darwin":
+        return
+    try:
+        import ctypes
+        import ctypes.util
+
+        objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        send = ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value   # typed per call (arm64)
+        get = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(send)
+        activate = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_bool)(send)
+        app = get(objc.objc_getClass(b"NSApplication"), objc.sel_registerName(b"sharedApplication"))
+        if app:
+            activate(app, objc.sel_registerName(b"activateIgnoringOtherApps:"), True)
+    except Exception:       # never let this stop the dialog; worst case is the extra click
+        pass
+
+
 def _run(root, focus) -> None:
     _center(root)
     root.deiconify()
+    _activate_app()
     root.lift()
     root.after(50, lambda: (root.focus_force(), focus.focus_set()))
     root.mainloop()
@@ -159,6 +186,8 @@ def notify(title: str, text: str, details: str = "", seconds: float = 3.0) -> No
 
     for widget in widgets:
         widget.bind("<Button-1>", click)
+    if details:     # activate when the pointer comes over it, so the first click counts
+        frame.bind("<Enter>", lambda *_: _activate_app())
 
     def fade(alpha=1.0):
         if alpha <= 0.05:
